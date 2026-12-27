@@ -1465,6 +1465,8 @@ if(UNITTEST)
 		target_sources(PPSSPPUnitTest PRIVATE
 			Windows/CaptureDevice.cpp
 			Windows/CaptureDevice.h
+			Windows/Hid/DualSense.cpp
+			Windows/Hid/DualSense.h
 			Windows/Hid/DualShock.cpp
 			Windows/Hid/DualShock.h
 			Windows/Hid/HidCommon.cpp
