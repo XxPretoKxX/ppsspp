@@ -283,7 +283,7 @@ static constexpr const char *autoLoadSaveStateNames[] = { "Off", "Oldest Save", 
 static constexpr const char *uiSoundStyleNames[] = { "PPSSPP", "PSP sounds" };
 static constexpr const char *homeScreenStyleNames[] = { "PPSSPP", "PSP firmware" };
 
-static constexpr const char *backgroundAnimationNames[] = { "No animation", "Floating symbols", "Recent games", "Waves", "Moving background", "Bouncing icon", "Colored floating symbols", "Dots and lines" };
+static constexpr const char *backgroundAnimationNames[] = { "No animation", "Floating symbols", "Recent games", "Waves", "Moving background", "Bouncing icon", "Colored floating symbols", "Dots and lines", "Particles" };
 
 static constexpr const char *notificationPosNames[] = { "None", "Bottom Left", "Bottom Center", "Bottom Right", "Top Left", "Top Center", "Top Right", "Center Left", "Center Right" };
 
@@ -496,7 +496,7 @@ static constexpr ConfigSetting generalSettings[] = {
 	ConfigSetting("ScreenRotation", SETTING(g_Config, iScreenRotation), ROTATION_AUTO, CfgFlag::DEFAULT),
 #endif
 
-	ConfigSetting("BackgroundAnimation", SETTING(g_Config, iBackgroundAnimation), (int)BackgroundAnimation::NETWORK, CfgFlag::DEFAULT)
+	ConfigSetting("BackgroundAnimation", SETTING(g_Config, iBackgroundAnimation), (int)BackgroundAnimation::PARTICLES, CfgFlag::DEFAULT)
 		.Label(I18NCat::SYSTEM, "UI background animation").Choices(backgroundAnimationNames),
 	ConfigSetting("TransparentBackground", SETTING(g_Config, bTransparentBackground), true, CfgFlag::DEFAULT)
 		.Label(I18NCat::SYSTEM, "Transparent UI background"),
@@ -1965,6 +1965,13 @@ void Config::Load(const char *iniFileName, const char *controllerIniFilename) {
 		}
 	}
 
+	vFavoriteGames.clear();
+	if (const Section *favorites = iniFile.GetSection("FavoriteGames")) {
+		for (const auto &[_, value] : favorites->ToMap()) {
+			vFavoriteGames.push_back(value);
+		}
+	}
+
 	vShortcutUris.clear();
 	if (const Section *shortcuts = iniFile.GetSection("Shortcuts")) {
 		for (int i = 0; i < MAX_SHORTCUT_URIS; i++) {
@@ -2131,6 +2138,14 @@ bool Config::Save(const char *saveReason) {
 			char keyName[64];
 			snprintf(keyName, sizeof(keyName), "Path%d", (int)i);
 			pinnedPaths->Set(keyName, vPinnedPaths[i]);
+		}
+
+		Section *favorites = iniFile.GetOrCreateSection("FavoriteGames");
+		favorites->Clear();
+		for (size_t i = 0; i < vFavoriteGames.size(); ++i) {
+			char keyName[64];
+			snprintf(keyName, sizeof(keyName), "Game%04d", (int)i);
+			favorites->Set(keyName, vFavoriteGames[i]);
 		}
 
 		if (vShortcutUris.empty()) {
@@ -2835,6 +2850,14 @@ bool PlayTimeTracker::GetPlayedTimeString(std::string_view gameId, std::string *
 int PlayTimeTracker::GetPlayedSeconds(std::string_view gameId) const {
 	auto iter = tracker_.find(gameId);
 	return iter == tracker_.end() ? 0 : iter->second.totalTimePlayed;
+}
+
+int PlayTimeTracker::GetTotalPlayedSeconds() const {
+	int total = 0;
+	for (const auto &[_, time] : tracker_) {
+		total += time.totalTimePlayed;
+	}
+	return total;
 }
 
 // This matches exactly the old shift-based curve.

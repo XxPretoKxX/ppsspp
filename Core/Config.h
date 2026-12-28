@@ -64,6 +64,7 @@ public:
 	bool GetPlayedTimeString(std::string_view, std::string *str) const;
 	// AstroPlay: 0 if never played.
 	int GetPlayedSeconds(std::string_view gameId) const;
+	int GetTotalPlayedSeconds() const;
 
 private:
 	std::map<std::string, PlayTime, std::less<>> tracker_;
@@ -303,6 +304,7 @@ public:
 
 	std::string sReportHost;
 	std::vector<std::string> vPinnedPaths;
+	std::vector<std::string> vFavoriteGames;  // AstroPlay
 	// Android: the content URIs that home screen shortcuts were most recently created for or launched with, newest
 	// first. Their file grants are never released (see ContentUri.manageUriGrants).
 	std::vector<std::string> vShortcutUris;

@@ -946,6 +946,11 @@ void CheckBox::Draw(UIContext &dc) {
 
 	float imageW, imageH;
 	dc.Draw()->MeasureImage(image, &imageW, &imageH);
+	// AstroPlay: a switch, unless it has an image of its own.
+	const bool asSwitch = !imageID_.isValid();
+	if (asSwitch) {
+		imageW = 46.0f;
+	}
 
 	const int paddingX = 12;
 	// Padding right of the checkbox image too.
@@ -956,7 +961,23 @@ void CheckBox::Draw(UIContext &dc) {
 		Bounds textBounds(bounds.x + paddingX, bounds.y, availWidth, bounds.h);
 		dc.DrawTextRectSqueeze(dc.GetTheme().uiFont, text_, textBounds, style.fgColor, ALIGN_VCENTER | FLAG_WRAP_TEXT);
 	}
-	dc.Draw()->DrawImage(image, bounds.x2() - paddingX, bounds.centerY(), 1.0f, style.fgColor, ALIGN_RIGHT | ALIGN_VCENTER);
+	if (asSwitch) {
+		const Bounds track(bounds.x2() - paddingX - 46.0f, bounds.centerY() - 13.0f, 46.0f, 26.0f);
+		const bool on = Toggled();
+		const uint32_t knob = on ? dc.GetTheme().backgroundColor | 0xFF000000 : style.fgColor;
+		dc.Flush();
+		dc.BeginNoTex();
+		const uint32_t trackColor = on ? style.fgColor : ((style.fgColor & 0x00FFFFFF) | 0x30000000);
+		// Half circles at the ends, so nothing overlaps while it's see-through.
+		dc.Draw()->CircleSegment(track.x + 13.0f, track.centerY(), 6.5f, 13.0f, 20, 1.5707963f, 4.7123890f, trackColor, 1.0f);
+		dc.Draw()->CircleSegment(track.x2() - 13.0f, track.centerY(), 6.5f, 13.0f, 20, -1.5707963f, 1.5707963f, trackColor, 1.0f);
+		dc.Draw()->Rect(track.x + 13.0f, track.y, track.w - 26.0f, track.h, trackColor);
+		dc.Draw()->FillCircle(on ? track.x2() - 13.0f : track.x + 13.0f, track.centerY(), 9.0f, 32, knob);
+		dc.Flush();
+		dc.Begin();
+	} else {
+		dc.Draw()->DrawImage(image, bounds.x2() - paddingX, bounds.centerY(), 1.0f, style.fgColor, ALIGN_RIGHT | ALIGN_VCENTER);
+	}
 	DrawHint(dc, style);
 	dc.SetFontScale(1.0f, 1.0f);
 }

@@ -56,6 +56,7 @@
 #include "UI/Background.h"
 #include "UI/GameBrowser.h"
 #include "UI/RoundButton.h"
+#include "UI/AstroDraw.h"
 #include "Common/UI/ScrollView.h"
 #include "Core/Config.h"
 #include "Core/Loaders.h"
@@ -358,11 +359,11 @@ public:
 		const time_t now = time(nullptr);
 		char text[16];
 		strftime(text, sizeof(text), "%H:%M", localtime(&now));
-		dc.DrawText(dc.GetTheme().uiFont, text, bounds_.centerX(), bounds_.centerY(), dc.GetTheme().infoStyle.fgColor, ALIGN_CENTER);
+		dc.DrawText(Astro::Font(20, FontStyleFlags::Light), text, bounds_.x, bounds_.centerY(), dc.GetTheme().infoStyle.fgColor, ALIGN_VCENTER);
 	}
 	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override {
-		w = 76.0f;
-		h = UI::ITEM_HEIGHT;
+		w = 66.0f;
+		h = 42.0f;
 	}
 	std::string DescribeText() const override { return ""; }
 };
@@ -444,6 +445,8 @@ void MainScreen::CreateViews() {
 			GameBrowser *remoteBrowser = CreateBrowserTab(remotePath, "Remote disc streaming", "Remote disc streaming", remoteGamesUri, BrowseFlags::NAVIGATE, &g_Config.iGameBrowserView4, &g_Config.fRemoteScrollPosition, I18NCat::REMOTEISO);
 			remoteBrowser->SetHomePath(remotePath);
 		}
+
+		CreateBrowserTab(Path("!FAVORITES"), "Favorites", "", "", BrowseFlags::NONE, &g_Config.iGameBrowserView1, nullptr);
 
 		if (g_lastMainScreenTab >= 0 && g_lastMainScreenHadRecent == showRecent) {
 			tabHolder_->SetCurrentTab(g_lastMainScreenTab, true);
@@ -536,13 +539,21 @@ void MainScreen::CreateViews() {
 		}
 		if (tabHolder_->GetVisibility() != V_GONE) {
 			tabHolder_->HideTabs();
-			topRow->SetPadding(Margins(4, 0, 12, 0));
+			topRow->SetPadding(Margins(28, 0, 20, 0));
 			topRow->Add(new ClockView(new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT)));
-			ScrollView *tabScroll = topRow->Add(new ScrollView(ORIENT_HORIZONTAL, new LinearLayoutParams(1.0f, UI::Gravity::G_VCENTER)));
+			ScrollView *tabScroll;
+			if (Astro::TabsHaveOwnRow()) {
+				topRow->Add(new Spacer(1.0f, new LinearLayoutParams(1.0f)));
+				tabScroll = new ScrollView(ORIENT_HORIZONTAL, new LinearLayoutParams(FILL_PARENT, 38.0f, Margins(16, 0, 16, 0)));
+				tabHolder_->Insert(1, tabScroll);
+			} else {
+				tabScroll = topRow->Add(new ScrollView(ORIENT_HORIZONTAL, new LinearLayoutParams(1.0f, UI::Gravity::G_VCENTER)));
+			}
+			tabScroll->SetShadows(false);
 			LinearLayout *tabs = tabScroll->Add(new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT)));
 			tabs->SetSpacing(6.0f);
 			for (int i = 0; i < (int)tabTitles_.size(); i++) {
-				tabs->Add(new PillTab(tabTitles_[i], [this, i]() { return tabHolder_->GetCurrentTab() == i; }))->OnClick.Add([this, i](UI::EventParams &) {
+				tabs->Add(new PillTab(Astro::Upper(tabTitles_[i]), [this, i]() { return tabHolder_->GetCurrentTab() == i; }))->OnClick.Add([this, i](UI::EventParams &) {
 					tabHolder_->SetCurrentTab(i);
 				});
 			}
@@ -553,17 +564,39 @@ void MainScreen::CreateViews() {
 				AskSearchTerm();
 			});
 		}
-		topRow->Add(new RoundButton(ImageID("I_FILE_SAVE"), mm->T("Saves")))->OnClick.Add([this](UI::EventParams &) {
-			screenManager()->push(new SavedataScreen(Path()));
+		topRow->Add(new RoundButton(ImageID("I_PLUS"), mm->T("Browse")))->OnClick.Add([this](UI::EventParams &e) {
+			if (System_GetPropertyBool(SYSPROP_HAS_FILE_BROWSER)) {
+				// A single file. The panel and the tile at the end of the row have the whole folder.
+				OnLoadFile(e);
+				return;
+			}
+			const int tab = tabHolder_->GetCurrentTab();
+			if (tab >= 0 && tab < (int)gameBrowsers_.size()) {
+				gameBrowsers_[tab]->AddGames();
+			}
 		});
-		if (System_GetPropertyBool(SYSPROP_HAS_FILE_BROWSER)) {
-			topRow->Add(new RoundButton(ImageID("I_FOLDER_OPEN"), mm->T("Load")))->OnClick.Handle(this, &MainScreen::OnLoadFile);
-		}
 		topRow->Add(new RoundButton(ImageID("I_GEAR"), mm->T("Game Settings", "Settings")))->OnClick.Handle(this, &MainScreen::OnGameSettings);
-		// The credits have to stay reachable: this is a modified PPSSPP, under the GPL.
-		topRow->Add(new RoundButton(ImageID("I_INFO"), mm->T("About PPSSPP")))->OnClick.Handle(this, &MainScreen::OnCredits);
+		topRow->Add(new ProfileButton(new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT)))->OnClick.Add([this](UI::EventParams &e) {
+			if (!System_GetPropertyBool(SYSPROP_HAS_TEXT_INPUT_DIALOG)) {
+				OnGameSettings(e);
+				return;
+			}
+			auto mm = GetI18NCategory(I18NCat::MAINMENU);
+			System_InputBoxGetString(GetRequesterToken(), mm->T("Your name"), g_Config.sNickName, false, [](std::string_view value, int) {
+				// Games get to see this name too, and the PSP only has room for so much.
+				const std::string name(StripSpaces(value));
+				if (!name.empty() && name.size() <= 24) {
+					g_Config.sNickName = name;
+					g_Config.Save("NickName");
+				}
+			});
+		});
 		leftColumn->ReplaceLayoutParams(new LinearLayoutParams(FILL_PARENT, FILL_PARENT, 1.0f));
-		root_->Add(leftColumn);
+		// With the help button floating on top.
+		leftColumn->ReplaceLayoutParams(new AnchorLayoutParams(FILL_PARENT, FILL_PARENT, 0.0f, 0.0f, 0.0f, 0.0f));
+		AnchorLayout *layers = root_->Add(new AnchorLayout(new LinearLayoutParams(FILL_PARENT, FILL_PARENT, 1.0f)));
+		layers->Add(leftColumn);
+		layers->Add(new HelpBubble(new AnchorLayoutParams(WRAP_CONTENT, WRAP_CONTENT, NONE, NONE, 16.0f, 5.0f)));
 	}
 
 	if (focusButton) {
@@ -790,19 +823,13 @@ void MainScreen::DrawHero(UIContext &dc) {
 		heroStart_ = now;
 	}
 
-	// The same colors as in the design's reference.
-	static const uint32_t colors[] = { 0xFF1C1CB9, 0xFFEB6325, 0xFF3D8015, 0xFF0C41C2, 0xFFED3A7C, 0xFF6E760F, 0xFF5D18BE, 0xFF0762A1, 0xFFCA3843, 0xFF90740E, 0xFFEA3393, 0xFF695547 };
 	auto draw = [&](const Path &game, double start, float alpha) {
 		if (game.empty()) {
 			return;
 		}
 		std::shared_ptr<GameInfo> info = g_gameInfoCache->GetInfo(dc.GetDrawContext(), game, GameInfoFlags::PIC1);
 		Draw::Texture *texture = info->Ready(GameInfoFlags::PIC1) ? info->pic1.texture : nullptr;
-		uint32_t hash = 0;
-		for (char c : game.GetFilename()) {
-			hash = hash * 31 + (uint8_t)c;
-		}
-		DrawHeroBackground(dc, texture, colors[hash % ARRAY_SIZE(colors)], now - start, alpha);
+		DrawHeroBackground(dc, texture, Astro::PathColor(game), now - start, alpha);
 	};
 	const float fade = std::clamp((float)(now - heroStart_) / 0.5f, 0.0f, 1.0f);
 	if (fade < 1.0f) {

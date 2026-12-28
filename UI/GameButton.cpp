@@ -29,6 +29,7 @@
 #include "Core/Util/VideoPlayer.h"
 #include "UI/BackgroundAudio.h"
 #include "UI/GameButton.h"
+#include "UI/AstroDraw.h"
 #include "UI/GameInfoCache.h"
 #include "UI/GamePacker.h"
 
@@ -110,9 +111,8 @@ void GameButton::GetContentDimensions(const UIContext &dc, float &w, float &h) c
 		w = 144 * g_Config.fGameGridScale;
 		h = 80 * g_Config.fGameGridScale;
 		if (carousel_) {
-			const float grow = CAROUSEL_SCALE + (CAROUSEL_SELECTED_SCALE - CAROUSEL_SCALE) * selectAnim_;
-			w *= grow;
-			h *= grow;
+			w = Astro::TileSize() + (Astro::SelectedTileSize() - Astro::TileSize()) * selectAnim_;
+			h = w;
 		}
 		break;
 	case GameBrowserViewMode::LIST:
@@ -135,40 +135,95 @@ static const ImageID regionIcons[(int)GameRegion::COUNT] = {
 	ImageID("I_FLAG_KO"),
 };
 
-// AstroPlay: the bound texture, with rounded corners.
-static void DrawRoundedTexture(UIContext &dc, const Bounds &b, float radius, uint32_t color) {
-	const int steps = 8;
-	float px = 0.0f, py = 0.0f;
-	float firstX = 0.0f, firstY = 0.0f;
-	const float cx = b.centerX(), cy = b.centerY();
-	auto vertex = [&](float x, float y) {
-		dc.Draw()->V(x, y, color, (x - b.x) / b.w, (y - b.y) / b.h);
-	};
-	for (int corner = 0; corner < 4; corner++) {
-		const float ox = (corner == 0 || corner == 3) ? b.x2() - radius : b.x + radius;
-		const float oy = (corner == 0 || corner == 1) ? b.y2() - radius : b.y + radius;
-		for (int i = 0; i <= steps; i++) {
-			const float angle = ((float)corner + (float)i / steps) * 1.5707963f;
-			const float x = ox + cosf(angle) * radius;
-			const float y = oy + sinf(angle) * radius;
-			if (corner == 0 && i == 0) {
-				firstX = x;
-				firstY = y;
-			} else {
-				vertex(cx, cy);
-				vertex(px, py);
-				vertex(x, y);
-			}
-			px = x;
-			py = y;
+// AstroPlay: a square in the home screen's row of covers.
+void GameButton::DrawTile(UIContext &dc) {
+	using namespace UI;
+	const uint32_t ink = Astro::Ink(dc);
+	const float radius = 12.0f;
+	Bounds b = bounds_;
+	if (down_) {
+		b = b.Expand(-2.0f);
+	}
+	dc.Flush();
+	dc.RebindTexture();
+	dc.DrawRectDropShadow(b, selected_ ? 18.0f : 10.0f, 0.6f, 0);
+	if (selected_ || HasFocus()) {
+		dc.FillRoundRect(Drawable(ink), b.Expand(3.0f), 16.0f);
+	}
+	dc.Flush();
+
+	const float alpha = 0.8f + 0.2f * selectAnim_;
+	Draw::Texture *icon = nullptr;
+	std::string title;
+	ImageID image("I_FOLDER");
+	if (type_ == GameButtonType::Dir) {
+		title = gamePath_.GetFilename();
+		if (IsPinned()) {
+			image = ImageID("I_FOLDER_PINNED");
+		}
+		if (gamePath_.ToString() == "..") {
+			image = ImageID("I_UP_DIRECTORY");
+			title = "";
+		}
+	} else {
+		std::shared_ptr<GameInfo> info = g_gameInfoCache->GetInfo(dc.GetDrawContext(), gamePath_, GameInfoFlags::PARAM_SFO | GameInfoFlags::ICON);
+		icon = info->Ready(GameInfoFlags::ICON) ? info->icon.texture : nullptr;
+		image = ChooseGameIcon(info);
+		title = ReplaceAll(info->GetTitle(), "\n", " ");
+	}
+
+	if (type_ == GameButtonType::Dir) {
+		dc.FillRoundRect(Drawable(colorAlpha(dc.GetTheme().backgroundColor, 1.0f)), b, 16.0f);
+		dc.FillRoundRect(Drawable(colorAlpha(ink, 0.1f)), b, 16.0f);
+	} else {
+		Astro::SquareCover(dc, icon, gamePath_, b, radius, alpha);
+	}
+	if (!icon) {
+		const uint32_t color = type_ == GameButtonType::Dir ? ink : 0xFFFFFFFF;
+		if (image.isValid()) {
+			Astro::Icon(dc, image, b.centerX(), b.y + b.h * (title.empty() ? 0.5f : 0.4f), b.w * 0.32f, color);
+		}
+		if (!title.empty()) {
+			dc.DrawTextRectSqueeze(Astro::Font(13, FontStyleFlags::Bold), title, Bounds(b.x + 8.0f, b.y2() - 40.0f, b.w - 16.0f, 36.0f), color, ALIGN_VCENTER | FLAG_WRAP_TEXT);
 		}
 	}
-	vertex(cx, cy);
-	vertex(px, py);
-	vertex(firstX, firstY);
+	if (type_ == GameButtonType::Game && IsFavoriteGame(gamePath_)) {
+		Astro::Star(dc, b.x2() - 15.0f, b.y + 15.0f, 8.0f, 0xFF4DD3FC, true);
+	}
+	if (selected_) {
+		dc.PushScissor(Bounds(b.x, b.y2() + 3.0f, b.w, 28.0f));
+		dc.DrawText(Astro::Font(15), title, b.x, b.y2() + 17.0f, colorAlpha(ink, selectAnim_), ALIGN_VCENTER);
+		dc.PopScissor();
+	}
+
+	if (holdStart_ != 0.0) {
+		// Holding it opens the details.
+		dc.FillRoundRect(Drawable(whiteAlpha((float)(time_now_d() - holdStart_) / 2.5f)), b, 16.0f);
+	}
+	dc.Flush();
+	dc.RebindTexture();
+}
+
+bool IsFavoriteGame(const Path &path) {
+	const auto &games = g_Config.vFavoriteGames;
+	return std::find(games.begin(), games.end(), path.ToString()) != games.end();
+}
+
+void ToggleFavoriteGame(const Path &path) {
+	auto &games = g_Config.vFavoriteGames;
+	auto iter = std::find(games.begin(), games.end(), path.ToString());
+	if (iter != games.end()) {
+		games.erase(iter);
+	} else {
+		games.insert(games.begin(), path.ToString());
+	}
 }
 
 void GameButton::Draw(UIContext &dc) {
+	if (carousel_) {
+		DrawTile(dc);
+		return;
+	}
 	// Like the XMB, only the selected game plays its video. Only keyboard/gamepad focus selects, since with
 	// touch or the mouse, getting a video to play without launching the game was too fiddly.
 	const bool wantVideo = viewMode_ == GameBrowserViewMode::LIST && HasFocus() && pmf_player_available();
@@ -300,16 +355,7 @@ void GameButton::Draw(UIContext &dc) {
 			overlayBounds.y += iconYOffset * 2;
 		}
 
-		if (carousel_) {
-			dc.Draw()->Flush();
-			dc.RebindTexture();
-			dc.DrawRectDropShadow(iconBounds, selected_ ? 16.0f : 8.0f, 0.7f, 0);
-			if (selected_) {
-				// A solid ring around it.
-				dc.FillRoundRect(Drawable(dc.GetTheme().infoStyle.fgColor), iconBounds.Expand(3.0f), 16.0f);
-			}
-			dc.Draw()->Flush();
-		} else if (HasFocus()) {
+		if (HasFocus()) {
 			dc.Draw()->Flush();
 			dc.RebindTexture();
 			float pulse = sin(time_now_d() * 7.0) * 0.25 + 0.8;
@@ -325,11 +371,7 @@ void GameButton::Draw(UIContext &dc) {
 
 		dc.Draw()->Flush();
 		dc.GetDrawContext()->BindTexture(0, texture);
-		if (carousel_) {
-			DrawRoundedTexture(dc, iconBounds, 14.0f, whiteAlpha(0.8f + 0.2f * selectAnim_));
-		} else {
-			dc.Draw()->DrawTexRect(iconBounds, 0, 0, 1, 1, 0xFFFFFFFF);
-		}
+		dc.Draw()->DrawTexRect(iconBounds, 0, 0, 1, 1, 0xFFFFFFFF);
 		dc.Draw()->Flush();
 	}
 

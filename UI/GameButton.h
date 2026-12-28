@@ -40,15 +40,14 @@ static constexpr float LIST_PAD = 9.0f;
 static constexpr float LIST_LEFT_PAD = 9.0f;
 static constexpr float LIST_INFO_SIZE = 64.0f;
 
-// The covers in the home screen's row, relative to the grid's size.
-static constexpr float CAROUSEL_SCALE = 1.1f;
-static constexpr float CAROUSEL_SELECTED_SCALE = 1.55f;
-
 enum class GameButtonType {
 	Game,
 	Other,
 	Dir,
 };
+
+bool IsFavoriteGame(const Path &path);
+void ToggleFavoriteGame(const Path &path);
 
 class GameButton : public UI::Clickable {
 public:
@@ -56,6 +55,7 @@ public:
 		: UI::Clickable(layoutParams), type_(type), viewMode_(viewMode), gamePath_(gamePath) {}
 
 	void Draw(UIContext &dc) override;
+	void DrawTile(UIContext &dc);
 	std::string DescribeText() const override;
 	std::string SearchAlias() const override {
 		// Without the extension, or searching for "iso" would match every ISO. Only three or more

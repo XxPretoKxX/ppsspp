@@ -20,6 +20,7 @@
 #include "Core/System.h"
 #include "Core/Util/RecentFiles.h"
 #include "UI/Background.h"
+#include "UI/AstroDraw.h"
 #include "UI/GameInfoCache.h"
 
 
@@ -453,6 +454,50 @@ private:
 	}
 };
 
+// AstroPlay: specks of light that twinkle and drift up.
+class ParticlesAnimation : public Animation {
+public:
+	void Draw(UIContext &dc, double t, float alpha, Lin::Vec3 focus) override {
+		const Bounds bounds = dc.GetBounds();
+		if (specks_.empty()) {
+			GMRng rng;
+			rng.Init((int)(time_now_d() * 1000.0));
+			for (int i = 0; i < 40; i++) {
+				specks_.push_back({ rng.F(), rng.F(), 1.0f + rng.F() * (i % 7 == 0 ? 6.0f : 2.0f), 3.0f + rng.F() * 5.0f, rng.F() * 5.0f, rng.F() > 0.6f });
+			}
+		}
+		const bool light = IsLightTheme(dc);
+		dc.Flush();
+		dc.BeginNoTex();
+		for (const Speck &s : specks_) {
+			const float twinkle = 0.5f - 0.5f * cosf((float)fmod((t + s.delay) / s.period, 1.0) * 6.2831853f);
+			// Back and forth, so it never jumps.
+			const float drift = 1.0f - fabsf(1.0f - 2.0f * (float)fmod((t + s.delay) / (s.period * 8.0), 1.0));
+			const uint32_t color = light ? 0xFFA89C94 : (s.warm ? 0xFF8AE6FD : 0xFFFFE7E0);
+			const float x = bounds.x + s.x * bounds.w;
+			const float y = bounds.y + s.y * bounds.h - drift * 30.0f;
+			const float strength = alpha * (0.15f + 0.75f * twinkle);
+			if (s.size > 4.0f) {
+				// The big ones are out of focus.
+				dc.Draw()->FillCircle(x, y, s.size * 0.8f, 20, colorAlpha(color, strength * 0.25f));
+				dc.Draw()->FillCircle(x, y, s.size * 0.55f, 20, colorAlpha(color, strength * 0.3f));
+				dc.Draw()->FillCircle(x, y, s.size * 0.3f, 20, colorAlpha(color, strength * 0.4f));
+			} else {
+				dc.Draw()->FillCircle(x, y, s.size * 0.5f, 10, colorAlpha(color, strength));
+			}
+		}
+		dc.Flush();
+		dc.Begin();
+	}
+
+private:
+	struct Speck {
+		float x, y, size, period, delay;
+		bool warm;
+	};
+	std::vector<Speck> specks_;
+};
+
 // TODO: Add more styles. Remember to add to the enum in ConfigValues.h and the selector in GameSettings too.
 
 static BackgroundAnimation g_CurBackgroundAnimation = BackgroundAnimation::OFF;
@@ -508,6 +553,9 @@ void DrawBackground(UIContext &dc, float alpha, Lin::Vec3 focus) {
 		case BackgroundAnimation::NETWORK:
 			g_Animation.reset(new NetworkAnimation());
 			break;
+		case BackgroundAnimation::PARTICLES:
+			g_Animation.reset(new ParticlesAnimation());
+			break;
 		default:
 			g_Animation.reset(nullptr);
 		}
@@ -523,6 +571,15 @@ void DrawBackground(UIContext &dc, float alpha, Lin::Vec3 focus) {
 
 		dc.Flush();
 		dc.RebindTexture();
+	} else if (dc.GetTheme().backgroundColor == 0xFF0C0707) {
+		// AstroPlay's dark theme: a dark gradient, lit from the top left, with some violet at the bottom.
+		const Bounds b = dc.GetBounds();
+		dc.BeginNoTex();
+		dc.Draw()->RectVGradient(b.x, b.y, b.x2(), b.y + b.h * 0.45f, colorAlpha(0xFF2E2626, alpha), colorAlpha(0xFF1B1414, alpha));
+		dc.Draw()->RectVGradient(b.x, b.y + b.h * 0.45f, b.x2(), b.y2(), colorAlpha(0xFF1B1414, alpha), colorAlpha(0xFF0D0909, alpha));
+		dc.Flush();
+		Astro::Glow(dc, b.x + b.w * 0.12f, b.y - b.h * 0.08f, b.w * 0.5f, b.h * 0.6f, 0xFFFFFFFF, 0.26f * alpha);
+		Astro::Glow(dc, b.x + b.w * 0.9f, b.y + b.h * 1.1f, b.w * 0.7f, b.h * 0.75f, 0xFF8A3A4C, 0.45f * alpha);
 	} else if (IsLightTheme(dc)) {
 		// I_BG is a gray gradient, which would make a white background look gray. Use the flat color.
 		dc.Begin();
@@ -660,6 +717,12 @@ void DrawHeroBackground(UIContext &dc, Draw::Texture *texture, uint32_t tint, do
 		return;
 	}
 
+	dc.Flush();
+	dc.BeginNoTex();
+	dc.Draw()->Rect(bounds.x, bounds.y, bounds.w, bounds.h, colorAlpha(bg, alpha));
+	dc.Flush();
+	dc.Begin();
+
 	if (texture) {
 		// Fill the screen, and zoom in very slowly.
 		const float t = std::min((float)age / 18.0f, 1.0f);
@@ -677,30 +740,11 @@ void DrawHeroBackground(UIContext &dc, Draw::Texture *texture, uint32_t tint, do
 	dc.Flush();
 	dc.BeginNoTex();
 	if (!texture) {
-		const float cx = bounds.x + bounds.w * 0.75f;
-		const float cy = bounds.y + bounds.h * 0.15f;
-		const float rx = bounds.w * 0.65f;
-		const float ry = bounds.h * 0.95f;
-		// Two rings, for a softer falloff than a straight line.
-		const uint32_t c0 = colorAlpha(tint, alpha * 0.75f);
-		const uint32_t c1 = colorAlpha(tint, alpha * 0.28f);
-		const uint32_t c2 = colorAlpha(tint, 0.0f);
-		const int segments = 64;
-		for (int i = 0; i < segments; i++) {
-			const float a = (float)i * 6.2831853f / segments;
-			const float b = (float)(i + 1) * 6.2831853f / segments;
-			const float ax = cosf(a) * rx, ay = sinf(a) * ry, bx = cosf(b) * rx, by = sinf(b) * ry;
-			DrawBuffer *d = dc.Draw();
-			d->V(cx, cy, c0, 0, 0);
-			d->V(cx + ax * 0.45f, cy + ay * 0.45f, c1, 0, 0);
-			d->V(cx + bx * 0.45f, cy + by * 0.45f, c1, 0, 0);
-			d->V(cx + ax * 0.45f, cy + ay * 0.45f, c1, 0, 0);
-			d->V(cx + ax, cy + ay, c2, 0, 0);
-			d->V(cx + bx, cy + by, c2, 0, 0);
-			d->V(cx + ax * 0.45f, cy + ay * 0.45f, c1, 0, 0);
-			d->V(cx + bx, cy + by, c2, 0, 0);
-			d->V(cx + bx * 0.45f, cy + by * 0.45f, c1, 0, 0);
+		Astro::Glow(dc, bounds.x + bounds.w * 0.75f, bounds.y + bounds.h * 0.15f, bounds.w * 0.75f, bounds.h * 1.0f, tint, alpha * 0.85f);
+		if (g_Animation) {
+			g_Animation->Draw(dc, time_now_d(), alpha, Lin::Vec3(0.0f, 0.0f, 0.0f));
 		}
+		dc.BeginNoTex();
 	} else {
 		const float midX = bounds.x + bounds.w * 0.42f;
 		RectHGradient(dc, Bounds(bounds.x, bounds.y, midX - bounds.x, bounds.h), colorAlpha(bg, alpha * 0.92f), colorAlpha(bg, alpha * 0.5f));

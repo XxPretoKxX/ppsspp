@@ -53,6 +53,7 @@
 
 #include "UI/ControlMappingScreen.h"
 #include "UI/Background.h"
+#include "UI/AstroSplash.h"
 #include "UI/DisplayLayoutScreen.h"
 #include "UI/EmuScreen.h"
 #include "UI/FirmwareScreen.h"
@@ -411,7 +412,9 @@ void LogoScreen::Next() {
 	}
 }
 
-const float logoScreenSeconds = 2.5f;
+// AstroPlay: goes on by itself after this long, and a tap goes on right away. Leaving takes a moment too.
+const float logoScreenSeconds = 5.0f;
+const float logoExitSeconds = 1.3f;
 
 LogoScreen::LogoScreen(AfterLogoScreen afterLogoScreen)
 	: afterLogoScreen_(afterLogoScreen) {
@@ -421,11 +424,14 @@ void LogoScreen::update() {
 	UIBaseScreen::update();
 	double rate = std::max(30.0, (double)System_GetPropertyFloat(SYSPROP_DISPLAY_REFRESH_RATE));
 
-	if ((double)frames_ / rate > logoScreenSeconds) {
-		Next();
-	}
 	frames_++;
 	sinceStart_ = (double)frames_ / rate;
+	if (exitStart_ < 0.0 && sinceStart_ > logoScreenSeconds) {
+		exitStart_ = sinceStart_;
+	}
+	if (exitStart_ >= 0.0 && sinceStart_ - exitStart_ > logoExitSeconds) {
+		Next();
+	}
 }
 
 void LogoScreen::sendMessage(UIMessage message, const char *value) {
@@ -436,7 +442,7 @@ void LogoScreen::sendMessage(UIMessage message, const char *value) {
 
 bool LogoScreen::key(const KeyInput &key) {
 	if (key.deviceId != DEVICE_ID_MOUSE && (key.flags & KeyInputFlags::DOWN)) {
-		Next();
+		Leave();
 		return true;
 	}
 	return false;
@@ -444,92 +450,87 @@ bool LogoScreen::key(const KeyInput &key) {
 
 bool LogoScreen::touch(const TouchInput &touch) {
 	if (touch.flags & TouchInputFlags::DOWN) {
-		Next();
+		Leave();
 		return true;
 	}
 	return false;
 }
 
-void LogoScreen::DrawForeground(UIContext &dc) {
-	using namespace Draw;
+void LogoScreen::Leave() {
+	if (exitStart_ < 0.0) {
+		exitStart_ = sinceStart_;
+	} else {
+		// In a hurry.
+		Next();
+	}
+}
 
+void LogoScreen::DrawForeground(UIContext &dc) {
+	static const Astro::SplashLogo logo;
 	const Bounds &bounds = GetLayoutBounds(dc);
+	const Bounds screen = dc.GetBounds();
+	const float t = (float)sinceStart_;
+	const float exit = exitStart_ >= 0.0 ? (float)(sinceStart_ - exitStart_) : -1.0f;
+	auto mm = GetI18NCategory(I18NCat::MAINMENU);
+	auto cr = GetI18NCategory(I18NCat::PSPCREDITS);
+
+	auto ramp = [](float x) { x = std::clamp(x, 0.0f, 1.0f); return x * x * (3.0f - 2.0f * x); };
 
 	dc.Begin();
+	dc.FillRect(UI::Drawable(0xFF000000), screen);
+	dc.Flush();
 
-	float t = (float)sinceStart_ / (logoScreenSeconds / 3.0f);
+	const float cx = bounds.centerX();
+	const float cy = bounds.centerY() - 16.0f;
+	const float glow = ramp((t - 0.2f) / 2.0f);
+	const float glowR = std::min(screen.w, screen.h) * 0.75f * (0.6f + 0.4f * glow);
+	Astro::Glow(dc, cx, cy, glowR * 1.5f, glowR, 0xFFFF8C78, 0.3f * glow);
 
-	float alpha = t;
-	if (t > 1.0f)
-		alpha = 1.0f;
-	float alphaText = alpha;
-	if (t > 2.0f)
-		alphaText = 3.0f - t;
-	uint32_t textColor = colorAlpha(dc.GetTheme().infoStyle.fgColor, alphaText);
-
-	// TEMPORARY: Round rect test. Fixed seed so they stay put between frames.
-	if (false) {
-		uint32_t seed = 12345;
-		auto rnd = [&seed]() {
-			seed = seed * 1664525 + 1013904223;
-			return (float)(seed >> 8) * (1.0f / 16777216.0f);
-		};
-		for (int i = 0; i < 24; i++) {
-			const float w = 20.0f + rnd() * 200.0f;
-			const float h = 20.0f + rnd() * 120.0f;
-			const float x = bounds.x + rnd() * (bounds.w - w);
-			const float y = bounds.y + rnd() * (bounds.h - h);
-			const float radius = 2.0f + rnd() * 20.0f;
-			const RoundRectStyle style = (RoundRectStyle)(int)(rnd() * (float)RoundRectStyle::COUNT);
-			const uint32_t color = 0x80000000 | ((uint32_t)(rnd() * 16777215.0f) & 0xFFFFFF);
-			const RoundCorners corners = (RoundCorners)(int)(rnd() * 16.0f);
-			dc.Draw()->DrawRoundRect(x, y, x + w, y + h, radius, color, style, corners);
-		}
-		// Every precomputed corner at its native size, one row per corner combination.
-		const RoundCorners combos[] = { RoundCorners::All, RoundCorners::Top, RoundCorners::Left, RoundCorners::TopLeft | RoundCorners::BottomRight, RoundCorners::None };
-		for (int c = 0; c < (int)std::size(combos); c++) {
-			for (int r = 0; r < ROUND_RECT_RADIUS_COUNT; r++) {
-				for (int s = 0; s < (int)RoundRectStyle::COUNT; s++) {
-					const float x = bounds.x + 10.0f + (r * (int)RoundRectStyle::COUNT + s) * 75.0f;
-					const float y = bounds.y + 10.0f + c * 80.0f;
-					dc.Draw()->DrawRoundRect(x, y, x + 70.0f, y + 70.0f, ROUND_RECT_RADII[r], 0xFFFFFFFF, (RoundRectStyle)s, combos[c]);
-				}
-			}
-		}
+	if (exit >= 0.0f) {
+		// A flash of light, and streaks.
+		const float flash = exit < 0.13f ? exit / 0.13f : std::max(0.0f, 1.0f - (exit - 0.13f) / 0.57f);
+		Astro::Glow(dc, cx, cy, screen.w * 0.6f, screen.h * 0.4f, 0xFFFFDCD2, 0.5f * flash);
+		Astro::SplashStreaks(dc, screen, exit);
 	}
 
-	auto cr = GetI18NCategory(I18NCat::PSPCREDITS);
-	auto gr = GetI18NCategory(I18NCat::GRAPHICS);
-	char temp[256];
+	const float in = ramp((t - 0.3f) / 1.5f);
+	const float width = std::min(bounds.w * 0.78f, 860.0f) * (0.86f + 0.14f * in);
+	// The light goes across, waits, and goes again.
+	const float shine = t < 1.7f ? -1.0f : -0.2f + 1.4f * ramp(fmodf(t - 1.7f, 3.4f) / 1.87f);
+	logo.Draw(dc, cx, cy, width, shine, exit);
+	if (in < 1.0f) {
+		// Fading the letters themselves would show where their strokes overlap.
+		dc.FillRect(UI::Drawable(colorAlpha(0, 1.0f - in)), screen);
+		dc.Flush();
+	}
 
-	const float startY = bounds.centerY() - 70;
+	const float rest = exit >= 0.0f ? std::max(0.0f, 1.0f - exit * 5.0f) : 1.0f;
+	const float line = ramp((t - 1.6f) / 1.0f) * 96.0f;
+	const float lineY = cy + width * 0.032f + 34.0f;
+	dc.BeginNoTex();
+	for (int side = -1; side <= 1; side += 2) {
+		const uint32_t c = colorAlpha(0xFFFFFFFF, 0.7f * rest);
+		dc.Draw()->V(cx, lineY, c, 0, 0);
+		dc.Draw()->V(cx + side * line, lineY, 0x00FFFFFF, 0, 0);
+		dc.Draw()->V(cx + side * line, lineY + 1.0f, 0x00FFFFFF, 0, 0);
+		dc.Draw()->V(cx, lineY, c, 0, 0);
+		dc.Draw()->V(cx + side * line, lineY + 1.0f, 0x00FFFFFF, 0, 0);
+		dc.Draw()->V(cx, lineY + 1.0f, c, 0, 0);
+	}
+	dc.Flush();
+	dc.Begin();
 
-	// Manually formatting UTF-8 is fun.  \xXX doesn't work everywhere.
-	snprintf(temp, sizeof(temp), "%s Henrik Rydg%c%crd", cr->T_cstr("created", "Created by"), 0xC3, 0xA5);
-	// AstroPlay: our own name, and where it comes from.
-	auto mm = GetI18NCategory(I18NCat::MAINMENU);
-	dc.SetFontScale(2.0f, 2.0f);
-	dc.DrawText(dc.GetTheme().uiFontBig, "AstroPlay", bounds.centerX(), startY - 10, textColor, ALIGN_CENTER);
-	dc.SetFontScale(1.0f, 1.0f);
-	dc.DrawText(dc.GetTheme().uiFontSmall, mm->T("Based on PPSSPP"), bounds.centerX(), startY + 35, textColor, ALIGN_CENTER);
-	//dc.Draw()->DrawTextShadow(UBUNTU48, "PPSSPP", bounds.w / 2, bounds.h / 2 - 30, textColor, ALIGN_CENTER);
-	dc.SetFontScale(1.0f, 1.0f);
-	dc.DrawText(dc.GetTheme().uiFont, temp, bounds.centerX(), startY + 70, textColor, ALIGN_CENTER);
-	dc.DrawText(dc.GetTheme().uiFont, cr->T_cstr("license", "Free Software under GPL 2.0+"), bounds.centerX(), startY + 110, textColor, ALIGN_CENTER);
+	const float prompt = ramp((t - 2.4f) / 0.6f) * (0.68f + 0.32f * cosf(std::max(0.0f, t - 3.0f) * 2.856f)) * rest;
+	dc.DrawText(Astro::Font(15), Astro::Upper(mm->T("Tap to start")), cx, lineY + 34.0f, colorAlpha(0xFFDBD5D1, prompt), ALIGN_CENTER);
 
-	dc.DrawText(dc.GetTheme().uiFont, "www.ppsspp.org", bounds.centerX(), startY + 160, textColor, ALIGN_CENTER);
+	// Whose work this is. It has to stay.
+	const float credits = ramp((t - 0.8f) / 1.0f) * rest * 0.55f;
+	const std::string by = std::string(mm->T("Based on PPSSPP")) + "  \xC2\xB7  " + std::string(cr->T("created", "Created by")) + " Henrik Rydg\xC3\xA5rd  \xC2\xB7  " + std::string(cr->T("license", "Free Software under GPL 2.0+"));
+	dc.DrawTextRectSqueeze(Astro::Font(13), by, Bounds(bounds.x + 20.0f, bounds.y2() - 34.0f, bounds.w - 40.0f, 24.0f), colorAlpha(0xFFFFFFFF, credits), ALIGN_CENTER);
 
-#if !PPSSPP_PLATFORM(UWP) || defined(_DEBUG)
-	// Draw the graphics API, except on UWP where it's always D3D11
-	std::string apiName(gr->T(screenManager()->getDrawContext()->GetInfoString(InfoField::APINAME)));
-#ifdef _DEBUG
-	apiName += ", debug build ";
-	// Add some emoji for testing.
-	apiName += CodepointToUTF8(0x1F41B) + CodepointToUTF8(0x1F41C) + CodepointToUTF8(0x1F914);
-#endif
-	dc.DrawText(dc.GetTheme().uiFont, apiName, bounds.centerX(), startY + 200, textColor, ALIGN_CENTER);
-#endif
-
+	if (exit > 0.9f) {
+		dc.FillRect(UI::Drawable(colorAlpha(0, (exit - 0.9f) / 0.4f)), screen);
+	}
 	dc.Flush();
 }
 

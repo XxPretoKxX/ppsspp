@@ -119,7 +119,9 @@ protected:
 
 private:
 	void Next();
+	void Leave();
 	int frames_ = 0;
+	double exitStart_ = -1.0;
 	double sinceStart_ = 0.0;
 	bool switched_ = false;
 	AfterLogoScreen afterLogoScreen_;

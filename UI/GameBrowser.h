@@ -35,7 +35,6 @@ ENUM_CLASS_BITOPS(BrowseFlags);
 
 class HeroView;
 class PlayButton;
-class InfoPanel;
 
 namespace UI {
 class ScrollView;
@@ -69,6 +68,9 @@ public:
 		refreshPending_ = true;
 	}
 
+	// Lets the user choose where the games are.
+	void AddGames();
+
 	// The selected cover, or empty if it's not showing the row of covers.
 	Path SelectedGame() const { return carousel_ ? selectedPath_ : Path(); }
 
@@ -89,6 +91,8 @@ private:
 	bool IsCurrentPathPinned();
 	void SelectGame(const Path &path, bool scroll);
 	void AddCarouselPanels();
+	void OpenPanel();
+	void PushPanel();
 	void UpdateSelectedInfo();
 	std::vector<Path> GetPinnedPaths() const;
 
@@ -117,15 +121,12 @@ private:
 	Path selectedPath_;
 	bool selectedInfoPending_ = false;
 	int centerFrames_ = 0;  // Keep the selected cover centered while it's growing.
-	double lastPanelUpdate_ = 0.0;
+	bool panelPending_ = false;
+	Path pendingLaunch_;
+	std::vector<std::string> favoritesShown_;
 	UI::ScrollView *carouselScroll_ = nullptr;
 	HeroView *hero_ = nullptr;
 	PlayButton *playButton_ = nullptr;
-	InfoPanel *timePanel_ = nullptr;
-	InfoPanel *spacePanel_ = nullptr;
-	InfoPanel *padPanel_ = nullptr;
-	InfoPanel *achievementsPanel_ = nullptr;
-	UI::TextView *padHints_ = nullptr;
 	int *viewMode_ = nullptr;
 	BrowseFlags browseFlags_;
 	std::string lastText_;

@@ -43,6 +43,9 @@
 #include "UI/GameBrowser.h"
 #include "UI/GameButton.h"
 #include "UI/RoundButton.h"
+#include "UI/AstroDraw.h"
+#include "UI/HomePanel.h"
+#include "UI/MiscScreens.h"
 #include "Common/System/Display.h"
 #include "UI/RemoteISOScreen.h"
 #include "UI/SavedataScreen.h"
@@ -64,6 +67,9 @@
 
 // Folders get bigger lines too, though not as big as the games.
 static constexpr float LIST_FOLDER_H = 50.0f;
+
+// The home screen's left and right margins.
+static constexpr int HOME_MARGIN = 28;
 
 GameBrowser::GameBrowser(int token, const Path &path, BrowseFlags browseFlags, bool portrait, int *viewMode, ScreenManager *screenManager, std::string_view lastText, std::string_view lastLink, UI::LayoutParams *layoutParams)
 	: LinearLayout(ORIENT_VERTICAL, layoutParams), viewMode_(viewMode), browseFlags_(browseFlags), portrait_(portrait), lastText_(lastText), lastLink_(lastLink), screenManager_(screenManager), token_(token) {
@@ -323,6 +329,14 @@ bool GameBrowser::HasSpecialFiles(std::vector<Path> &filenames) {
 		}
 		return true;
 	}
+	if (path_.GetPath().ToString() == "!FAVORITES") {
+		filenames.clear();
+		favoritesShown_ = g_Config.vFavoriteGames;
+		for (const std::string &game : favoritesShown_) {
+			filenames.push_back(Path(game));
+		}
+		return true;
+	}
 	return false;
 }
 
@@ -457,31 +471,36 @@ public:
 		const float t = std::clamp((float)(time_now_d() - start_) / 0.35f, 0.0f, 1.0f);
 		const float ease = t * (2.0f - t);
 		const float x = bounds_.x;
-		const float y = bounds_.y2() - CONTENT_H + (1.0f - ease) * 10.0f;
+		const float s = Astro::Scale();
+		const float y = bounds_.y2() - ContentHeight() + (1.0f - ease) * 14.0f;
 		const float w = std::min(bounds_.w, 760.0f);
 
-		dc.DrawTextRectSqueeze(dc.GetTheme().uiFontTiny, label_, Bounds(x, y, w, 18.0f), colorAlpha(color, 0.7f * ease), ALIGN_VCENTER);
-		static const FontStyle titleFont(FontFamily::SansSerif, 38, FontStyleFlags::Light);
-		dc.DrawTextRectSqueeze(titleFont, title_, Bounds(x, y + 17.0f, w, 46.0f), colorAlpha(color, ease), ALIGN_VCENTER | FLAG_ELLIPSIZE_TEXT);
+		dc.DrawTextRectSqueeze(Astro::Font(14), Astro::Upper(label_), Bounds(x, y, w, 16.0f), colorAlpha(color, 0.75f * ease), ALIGN_VCENTER);
+		const FontStyle titleFont = Astro::Font(50.0f * s, FontStyleFlags::Light);
+		dc.DrawTextRectSqueeze(titleFont, title_, Bounds(x, y + 16.0f, w, 60.0f * s), colorAlpha(color, ease), ALIGN_VCENTER | FLAG_ELLIPSIZE_TEXT);
 
+		const float chipY = bounds_.y2() - 27.0f + (1.0f - ease) * 14.0f;
 		float chipX = x;
 		if (!playTime_.empty()) {
-			chipX += DrawChip(dc, playTime_, chipX, y + 68.0f, 0xFF24BFFB, ease) + 8.0f;
+			chipX += DrawChip(dc, playTime_, chipX, chipY, 0xFF24BFFB, ease) + 8.0f;
 		}
 		if (!lastSave_.empty()) {
-			DrawChip(dc, lastSave_, chipX, y + 68.0f, hasSave_ ? 0xFF99D334 : color, ease);
+			DrawChip(dc, lastSave_, chipX, chipY, hasSave_ ? 0xFF99D334 : color, ease);
 		}
 	}
 	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override {
 		w = 300.0f;
-		// All that's left of the screen above the covers. The rest: the top row, the buttons, the covers and the handle.
-		const float covers = 80.0f * CAROUSEL_SELECTED_SCALE * g_Config.fGameGridScale + 28.0f;
-		h = std::max(CONTENT_H, g_display.dp_yres - 68.0f - 60.0f - covers - 26.0f);
+		// All that's left of the screen: the rest is the top, the buttons, the covers with a title, and the handle.
+		const float top = (Astro::TabsHaveOwnRow() ? 92.0f : 54.0f) + 12.0f;
+		const float buttons = 46.0f + 8.0f + 6.0f;
+		h = std::max(ContentHeight(), g_display.dp_yres - top - buttons - Astro::SelectedTileSize() - 38.0f - 18.0f);
 	}
 	std::string DescribeText() const override { return title_; }
 
 private:
-	static constexpr float CONTENT_H = 100.0f;
+	static float ContentHeight() {
+		return 16.0f + 60.0f * Astro::Scale() + 6.0f + 27.0f;
+	}
 
 	float DrawChip(UIContext &dc, std::string_view text, float x, float y, uint32_t color, float alpha) {
 		// Same tint for the text on dark, but it needs the plain color on white.
@@ -511,21 +530,23 @@ public:
 
 	void Draw(UIContext &dc) override {
 		using namespace UI;
-		const Style &style = down_ ? dc.GetTheme().itemDownStyle : dc.GetTheme().itemFocusedStyle;
+		const uint32_t ink = Astro::Ink(dc);
+		const uint32_t paper = dc.GetTheme().backgroundColor | 0xFF000000;
 		if (HasFocus()) {
-			dc.FillRoundRect(Drawable(colorAlpha(dc.GetTheme().infoStyle.fgColor, 0.35f)), bounds_.Expand(4.0f), 24.0f);
+			dc.FillRoundRect(Drawable(colorAlpha(ink, 0.35f)), bounds_.Expand(4.0f), 24.0f);
 		}
-		dc.FillRoundRect(style.background, bounds_, 24.0f);
-		dc.Flush();
-		dc.RebindTexture();
+		dc.FillRoundRect(Drawable(down_ ? colorBlend(ink, paper, 0.8f) | 0xFF000000 : ink), bounds_, 24.0f);
 		auto mm = GetI18NCategory(I18NCat::MAINMENU);
-		dc.Draw()->DrawImage(ImageID("I_PLAY"), bounds_.x + 38.0f, bounds_.centerY(), 0.55f, style.fgColor, ALIGN_CENTER);
-		static const FontStyle font(FontFamily::SansSerif, 20, FontStyleFlags::Bold);
-		dc.DrawTextRectSqueeze(font, mm->T("Play"), Bounds(bounds_.x + 58.0f, bounds_.y, bounds_.w - 72.0f, bounds_.h), style.fgColor, ALIGN_VCENTER);
+		float w, h;
+		const FontStyle font = Astro::Font(19, FontStyleFlags::Bold);
+		dc.MeasureText(font, 1.0f, 1.0f, mm->T("Play"), &w, &h, 0);
+		const float x = bounds_.centerX() - (w + 24.0f) * 0.5f;
+		Astro::Icon(dc, ImageID("I_PLAY"), x + 7.0f, bounds_.centerY(), 16.0f, paper);
+		dc.DrawText(font, mm->T("Play"), x + 24.0f, bounds_.centerY(), paper, ALIGN_VCENTER);
 	}
 	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override {
-		w = 140.0f;
-		h = 48.0f;
+		w = 146.0f;
+		h = 46.0f;
 	}
 	std::string DescribeText() const override {
 		auto mm = GetI18NCategory(I18NCat::MAINMENU);
@@ -533,73 +554,79 @@ public:
 	}
 };
 
-// The little bar at the bottom of the screen that shows that there's more below.
-class HandleView : public UI::InertView {
+class FavoriteButton : public UI::Clickable {
 public:
-	HandleView(UI::LayoutParams *layoutParams) : UI::InertView(layoutParams) {}
+	FavoriteButton(std::function<bool()> isFavorite) : UI::Clickable(new UI::LinearLayoutParams(UI::WRAP_CONTENT, UI::WRAP_CONTENT)), isFavorite_(isFavorite) {}
 	void Draw(UIContext &dc) override {
-		dc.FillRoundRect(UI::Drawable(colorAlpha(dc.GetTheme().infoStyle.fgColor, 0.4f)), Bounds::FromCenterWH(bounds_.centerX(), bounds_.centerY(), 60.0f, 5.0f), 8.0f);
+		const uint32_t ink = Astro::Ink(dc);
+		if (HasFocus()) {
+			Astro::Ring(dc, bounds_.centerX(), bounds_.centerY(), bounds_.h * 0.5f + 2.0f, 2.0f, 0.0f, 1.0f, ink);
+		}
+		Astro::Dot(dc, bounds_.centerX(), bounds_.centerY(), bounds_.h * 0.5f, colorAlpha(ink, down_ ? 0.3f : 0.14f));
+		const bool on = isFavorite_();
+		Astro::Star(dc, bounds_.centerX(), bounds_.centerY(), 11.0f, on ? 0xFF4DD3FC : ink, on);
 	}
 	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override {
-		w = 60.0f;
-		h = 16.0f;
+		w = 46.0f;
+		h = 46.0f;
 	}
-	std::string DescribeText() const override { return ""; }
-};
-
-// AstroPlay: a small box with an icon, a caption and a value.
-class InfoPanel : public UI::Clickable {
-public:
-	InfoPanel(ImageID icon, std::string_view caption, UI::LayoutParams *layoutParams)
-		: UI::Clickable(layoutParams), icon_(icon), caption_(caption) {}
-
-	void SetValue(std::string_view value) { value_ = value; }
-	void Draw(UIContext &dc) override {
-		using namespace UI;
-		Style style = dc.GetTheme().itemStyle;
-		if (HasFocus()) style = dc.GetTheme().itemFocusedStyle;
-		if (down_) style = dc.GetTheme().itemDownStyle;
-		dc.FillRoundRect(style.background, bounds_, dc.GetTheme().choiceRoundRadius);
-		dc.Flush();
-		dc.RebindTexture();
-		const AtlasImage *image = dc.Draw()->GetAtlas()->getImage(icon_);
-		if (image && image->h > 0) {
-			dc.Draw()->DrawImage(icon_, bounds_.x + 28.0f, bounds_.centerY(), 30.0f / std::max(image->w, image->h), style.fgColor, ALIGN_CENTER);
-		} else {
-			// There's no clock in the atlas, so draw one.
-			const float cx = bounds_.x + 28.0f;
-			const float cy = bounds_.centerY();
-			const ImageID white = dc.GetTheme().whiteImage;
-			dc.Flush();
-			dc.BeginNoTex();
-			dc.Draw()->Circle(cx, cy, 12.5f, 2.5f, 40, 0.0f, style.fgColor, 1.0f);
-			dc.Draw()->Line(white, cx, cy + 1.0f, cx, cy - 8.0f, 1.2f, style.fgColor);
-			dc.Draw()->Line(white, cx - 1.0f, cy, cx + 6.0f, cy, 1.2f, style.fgColor);
-			dc.Flush();
-			dc.Begin();
-		}
-		const float x = bounds_.x + 52.0f;
-		const float w = bounds_.w - 60.0f;
-		dc.DrawTextRectSqueeze(dc.GetTheme().uiFontTiny, caption_, Bounds(x, bounds_.y + 10.0f, w, 20.0f), colorAlpha(style.fgColor, 0.7f), ALIGN_VCENTER);
-		dc.DrawTextRectSqueeze(dc.GetTheme().uiFontSmall, value_, Bounds(x, bounds_.y + 32.0f, w, 24.0f), style.fgColor, ALIGN_VCENTER);
-	}
-	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override {
-		w = 150.0f;
-		h = 68.0f;
-	}
-	void GetContentDimensionsBySpec(const UIContext &dc, UI::MeasureSpec horiz, UI::MeasureSpec vert, float &w, float &h) const override {
-		GetContentDimensions(dc, w, h);
-		if (horiz.type != UI::UNSPECIFIED) {
-			// Share all of the row's width.
-			w = horiz.size;
-		}
-	}
-	std::string DescribeText() const override { return caption_ + " " + value_; }
+	std::string DescribeText() const override { return "Favorite"; }
 
 private:
-	ImageID icon_;
-	std::string caption_;
-	std::string value_;
+	std::function<bool()> isFavorite_;
+};
+
+// The tile at the end of the row, to add games.
+class PlusTile : public UI::Clickable {
+public:
+	PlusTile() : UI::Clickable(new UI::LinearLayoutParams(UI::WRAP_CONTENT, UI::WRAP_CONTENT)) {}
+	void Draw(UIContext &dc) override {
+		const uint32_t ink = Astro::Ink(dc);
+		if (HasFocus()) {
+			dc.FillRoundRect(UI::Drawable(ink), bounds_.Expand(3.0f), 16.0f);
+			dc.FillRoundRect(UI::Drawable(dc.GetTheme().backgroundColor), bounds_, 16.0f);
+		}
+		dc.FillRoundRect(UI::Drawable(colorAlpha(ink, down_ ? 0.25f : 0.1f)), bounds_, 16.0f);
+		Astro::Icon(dc, ImageID("I_PLUS"), bounds_.centerX(), bounds_.centerY(), 30.0f, colorAlpha(ink, 0.8f));
+	}
+	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override {
+		w = h = Astro::TileSize();
+	}
+	std::string DescribeText() const override { return "Add"; }
+};
+
+// The little bar at the bottom of the screen that brings up the panel, by tapping it, dragging it or moving down to it.
+class HandleView : public UI::Clickable {
+public:
+	HandleView(std::function<void()> open, UI::LayoutParams *layoutParams) : UI::Clickable(layoutParams), open_(open) {}
+	void Draw(UIContext &dc) override {
+		dc.FillRoundRect(UI::Drawable(colorAlpha(Astro::Ink(dc), down_ ? 0.9f : 0.5f)), Bounds::FromCenterWH(bounds_.centerX(), bounds_.centerY(), 64.0f, 5.0f), 8.0f);
+	}
+	bool Touch(const TouchInput &input) override {
+		if ((input.flags & TouchInputFlags::MOVE) && dragging_ && input.y < bounds_.y - 16.0f) {
+			dragging_ = false;
+			down_ = false;
+			open_();
+			return true;
+		}
+		return UI::Clickable::Touch(input);
+	}
+	void FocusChanged(UI::FocusFlags flags) override {
+		UI::Clickable::FocusChanged(flags);
+		if ((flags & UI::FocusFlags::GOT_FOCUS) && (flags & UI::FocusFlags::CAUSE_FOCUS_MOVE)) {
+			open_();
+		}
+	}
+	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override {
+		// Bigger than it looks, for fingers.
+		w = 220.0f;
+		h = 28.0f;
+	}
+	std::string DescribeText() const override { return "Panel"; }
+
+private:
+	void ClickInternal() override { open_(); }
+	std::function<void()> open_;
 };
 
 // The newest of the game's saves and save states, or 0 if there are none.
@@ -637,9 +664,6 @@ void GameBrowser::SelectGame(const Path &path, bool scroll) {
 		hero_->SetGame("", "");
 		hero_->SetChips("", "", false);
 	}
-	if (timePanel_) {
-		timePanel_->SetValue("-");
-	}
 	for (int i = 0; gameList_ && i < gameList_->GetNumSubviews(); i++) {
 		GameButton *button = dynamic_cast<GameButton *>(gameList_->GetViewByIndex(i));
 		if (button) {
@@ -648,12 +672,80 @@ void GameBrowser::SelectGame(const Path &path, bool scroll) {
 	}
 }
 
+void GameBrowser::AddGames() {
+	if (System_GetPropertyBool(SYSPROP_HAS_FOLDER_BROWSER)) {
+		UI::EventParams e{};
+		BrowseClick(e);
+	} else {
+		OpenPanel();
+	}
+}
+
+void GameBrowser::OpenPanel() {
+	// From Update, since it can be a focus change that asks for it.
+	panelPending_ = true;
+}
+
+void GameBrowser::PushPanel() {
+	auto mm = GetI18NCategory(I18NCat::MAINMENU);
+	HomePanelData data;
+	data.selected = selectedPath_;
+	for (int i = 0; gameList_ && i < gameList_->GetNumSubviews(); i++) {
+		GameButton *button = dynamic_cast<GameButton *>(gameList_->GetViewByIndex(i));
+		if (button && button->IsHoldEnabled()) {
+			data.games.push_back(button->GetPath());
+		}
+	}
+	data.play = [this](const Path &path) { pendingLaunch_ = path; };
+	data.openSaves = [this]() { screenManager_->push(new SavedataScreen(Path())); };
+	data.openDetails = [this]() {
+		if (!selectedPath_.empty()) {
+			UI::EventParams e{};
+			e.s = selectedPath_.ToString();
+			OnHoldChoice.Trigger(e);
+		}
+	};
+	auto add = [&](const char *icon, std::string_view text, std::function<void()> run, bool close = false) {
+		data.actions.push_back({ ImageID(icon), std::string(text), run, close });
+	};
+	const bool isFolder = (browseFlags_ & BrowseFlags::NAVIGATE) != 0;
+	if (isFolder && System_GetPropertyBool(SYSPROP_HAS_FOLDER_BROWSER)) {
+		add("I_FOLDER_OPEN", mm->T("Games folder"), [this]() { UI::EventParams e{}; BrowseClick(e); }, true);
+	}
+	if (isFolder) {
+		add("I_HOME_ICON", mm->T("Start folder"), [this]() { UI::EventParams e{}; OnHomeClick(e); }, true);
+	}
+	if (isFolder && System_GetPropertyBool(SYSPROP_HAS_ADDITIONAL_STORAGE)) {
+		add("I_SDCARD", mm->T("SD card"), [this]() { UI::EventParams e{}; StorageClick(e); }, true);
+	}
+	if ((browseFlags_ & BrowseFlags::PIN) && !path_.GetPath().empty()) {
+		const bool pinned = IsCurrentPathPinned();
+		add(pinned ? "I_UNPIN" : "I_PIN", pinned ? mm->T("UnpinPath", "Unpin") : mm->T("PinPath", "Pin"), [this]() { UI::EventParams e{}; PinToggleClick(e); }, true);
+	}
+	if (path_.GetPath().ToString()[0] != '!') {
+		add("I_ROTATE_LEFT", mm->T("Refresh"), [this]() { path_.Refresh(); refreshPending_ = true; }, true);
+	}
+	if ((browseFlags_ & BrowseFlags::UPLOAD_BUTTON) && !path_.GetPath().empty()) {
+		add("I_FOLDER_UPLOAD", mm->T("Send files"), [this]() { screenManager_->push(new UploadScreen(path_.GetPath())); });
+	}
+	if (browseFlags_ & BrowseFlags::HOMEBREW_STORE) {
+		add("I_HOMEBREW_STORE", mm->T("Homebrew store"), [this]() { screenManager_->push(new StoreScreen()); }, true);
+	}
+	add("I_WINNER_CUP", mm->T("Achievements"), [this]() { screenManager_->push(new RetroAchievementsSettingsScreen(Path())); });
+	add("I_CONTROLLER", mm->T("Controls"), [this]() { screenManager_->push(new ControlMappingScreen(Path())); });
+	add("I_LARGE_LIST", mm->T("Show as list"), [this]() { *viewMode_ = (int)GameBrowserViewMode::LIST; refreshPending_ = true; }, true);
+	add("I_SLIDERS", mm->T("Cover size"), [this]() { UI::EventParams e{}; GridSettingsClick(e); }, true);
+	// The credits have to stay reachable: this is a modified PPSSPP, under the GPL.
+	add("I_INFO", mm->T("About"), [this]() { screenManager_->push(new CreditsScreen()); });
+	screenManager_->push(new HomePanelScreen(std::move(data)));
+}
+
 void GameBrowser::AddCarouselPanels() {
 	using namespace UI;
 	auto mm = GetI18NCategory(I18NCat::MAINMENU);
 
-	hero_ = Add(new HeroView(new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(16, 0, 16, 0))));
-	LinearLayout *buttons = Add(new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(16, 8, 16, 4))));
+	hero_ = Add(new HeroView(new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(HOME_MARGIN, 0, HOME_MARGIN, 0))));
+	LinearLayout *buttons = Add(new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(HOME_MARGIN, 8, HOME_MARGIN, 6))));
 	buttons->SetSpacing(12.0f);
 	playButton_ = buttons->Add(new PlayButton(new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT)));
 	playButton_->OnClick.Add([this](UI::EventParams &) {
@@ -664,39 +756,64 @@ void GameBrowser::AddCarouselPanels() {
 			OnChoice.Trigger(e);
 		}
 	});
-	auto openDetails = [this](UI::EventParams &) {
-		// The game's own screen, with all the details.
+	buttons->Add(new FavoriteButton([this]() { return IsFavoriteGame(selectedPath_); }))->OnClick.Add([this](UI::EventParams &) {
 		if (!selectedPath_.empty()) {
-			UI::EventParams e{};
-			e.s = selectedPath_.ToString();
-			OnHoldChoice.Trigger(e);
+			ToggleFavoriteGame(selectedPath_);
+			g_Config.Save("ToggleFavorite");
 		}
-	};
-	buttons->Add(new RoundButton(ImageID("I_INFO"), mm->T("Details"), true))->OnClick.Add(openDetails);
+	});
 
 	Add(carouselScroll_);
-	Add(new HandleView(new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT)));
+	Add(new HandleView([this]() { OpenPanel(); }, new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity::G_HCENTER)));
+}
 
-	LinearLayout *row = Add(new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(16, 8, 16, 0))));
-	row->SetSpacing(10.0f);
-	timePanel_ = row->Add(new InfoPanel(ImageID::invalid(), mm->T("Play time"), new LinearLayoutParams(1.0f)));
-	timePanel_->OnClick.Add(openDetails);
-	achievementsPanel_ = row->Add(new InfoPanel(ImageID("I_WINNER_CUP"), mm->T("Achievements"), new LinearLayoutParams(1.0f)));
-	achievementsPanel_->OnClick.Add([this](UI::EventParams &) {
-		screenManager_->push(new RetroAchievementsSettingsScreen(Path()));
-	});
-	padPanel_ = row->Add(new InfoPanel(ImageID("I_CONTROLLER"), mm->T("Controller"), new LinearLayoutParams(1.0f)));
-	padPanel_->OnClick.Add([this](UI::EventParams &) {
-		screenManager_->push(new ControlMappingScreen(Path()));
-	});
-	spacePanel_ = row->Add(new InfoPanel(ImageID("I_SDCARD"), mm->T("Free space"), new LinearLayoutParams(1.0f)));
-	spacePanel_->OnClick.Add([this](UI::EventParams &) {
-		screenManager_->push(new SavedataScreen(Path()));
-	});
+void GameBrowser::UpdateSelectedInfo() {
+	if (panelPending_) {
+		panelPending_ = false;
+		if (UI::IsFocusMovementEnabled()) {
+			// Come back to the game, not to the handle.
+			FocusGame(selectedPath_);
+		}
+		PushPanel();
+	}
+	if (!pendingLaunch_.empty()) {
+		UI::EventParams e{};
+		e.s = pendingLaunch_.ToString();
+		pendingLaunch_.clear();
+		OnChoice.Trigger(e);
+		return;
+	}
+	if (path_.GetPath().ToString() == "!FAVORITES" && favoritesShown_ != g_Config.vFavoriteGames) {
+		refreshPending_ = true;
+	}
+	if (!carousel_ || !hero_ || !selectedInfoPending_ || selectedPath_.empty()) {
+		return;
+	}
 
-	padHints_ = Add(new TextView(mm->T("GamepadHints", "Left/Right: choose   Confirm: play   Hold: details   L/R: tabs"), ALIGN_LEFT, true, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(12, 0, 12, 0))));
-	padHints_->SetVisibility(V_GONE);
-	lastPanelUpdate_ = 0.0;
+	auto mm = GetI18NCategory(I18NCat::MAINMENU);
+	std::shared_ptr<GameInfo> info = g_gameInfoCache->GetInfo(nullptr, selectedPath_, GameInfoFlags::PARAM_SFO);
+	if (!info->Ready(GameInfoFlags::PARAM_SFO)) {
+		return;
+	}
+	selectedInfoPending_ = false;
+
+	auto ga = GetI18NCategory(I18NCat::GAME);
+	std::string label(ga->T(GameRegionToString(info->region)));
+	if (!info->id.empty()) {
+		label += "  \xC2\xB7  " + info->id;
+	}
+	hero_->SetGame(label, ReplaceAll(info->GetTitle(), "\n", " "));
+
+	const int seconds = info->id.empty() ? 0 : g_Config.TimeTracker().GetPlayedSeconds(info->id);
+	const std::string played = seconds >= 3600 ? StringFromFormat("%dh %02dmin", seconds / 3600, (seconds / 60) % 60) : StringFromFormat("%dmin", seconds / 60);
+	const time_t saved = (time_t)GetLastSaveTime(*info);
+	std::string saveText(mm->T("No saves yet"));
+	if (saved != 0) {
+		char date[64];
+		strftime(date, sizeof(date), "%d/%m/%Y %H:%M", localtime(&saved));
+		saveText = std::string(mm->T("Last save")) + ": " + date;
+	}
+	hero_->SetChips(seconds > 0 ? played : "", saveText, saved != 0);
 }
 
 // A gamepad starts at the selected game, rather than at the first cover.
@@ -708,55 +825,6 @@ bool GameBrowser::SetFocus(UI::FocusFlags cause) {
 		}
 	}
 	return LinearLayout::SetFocus(cause);
-}
-
-void GameBrowser::UpdateSelectedInfo() {
-	if (!carousel_ || !playButton_ || !hero_) {
-		return;
-	}
-	auto mm = GetI18NCategory(I18NCat::MAINMENU);
-
-	if (selectedInfoPending_ && !selectedPath_.empty()) {
-		std::shared_ptr<GameInfo> info = g_gameInfoCache->GetInfo(nullptr, selectedPath_, GameInfoFlags::PARAM_SFO);
-		if (info->Ready(GameInfoFlags::PARAM_SFO)) {
-			selectedInfoPending_ = false;
-			const int seconds = info->id.empty() ? 0 : g_Config.TimeTracker().GetPlayedSeconds(info->id);
-			const std::string played = seconds >= 3600 ? StringFromFormat("%dh %02dmin", seconds / 3600, (seconds / 60) % 60) : StringFromFormat("%dmin", seconds / 60);
-			timePanel_->SetValue(played);
-
-			auto ga = GetI18NCategory(I18NCat::GAME);
-			std::string label(ga->T(GameRegionToString(info->region)));
-			if (!info->id.empty()) {
-				label += "  \xC2\xB7  " + info->id;
-			}
-			hero_->SetGame(label, ReplaceAll(info->GetTitle(), "\n", " "));
-
-			const time_t saved = (time_t)GetLastSaveTime(*info);
-			std::string saveText(mm->T("No saves yet"));
-			if (saved != 0) {
-				char date[64];
-				strftime(date, sizeof(date), "%d/%m/%Y %H:%M", localtime(&saved));
-				saveText = std::string(mm->T("Last save")) + ": " + date;
-			}
-			hero_->SetChips(seconds > 0 ? played : "", saveText, saved != 0);
-		}
-	}
-
-	// These change rarely, and asking for the free space isn't free.
-	const double now = time_now_d();
-	if (lastPanelUpdate_ == 0.0 || now - lastPanelUpdate_ > 3.0) {
-		lastPanelUpdate_ = now;
-		int64_t space = 0;
-		if (free_disk_space(GetSysDirectory(DIRECTORY_PSP), space)) {
-			spacePanel_->SetValue(NiceSizeFormat(space));
-		} else {
-			spacePanel_->SetValue("-");
-		}
-		achievementsPanel_->SetValue(Achievements::IsLoggedIn() ? mm->T("Connected") : mm->T("Sign in"));
-		const bool hasPad = !KeyMap::GetSeenPads().empty();
-		padPanel_->SetValue(hasPad ? mm->T("Connected") : mm->T("None"));
-		padHints_->SetVisibility(hasPad ? UI::V_VISIBLE : UI::V_GONE);
-	}
 }
 
 void GameBrowser::Refresh() {
@@ -777,16 +845,11 @@ void GameBrowser::Refresh() {
 	carouselScroll_ = nullptr;
 	playButton_ = nullptr;
 	hero_ = nullptr;
-	timePanel_ = nullptr;
-	spacePanel_ = nullptr;
-	padPanel_ = nullptr;
-	achievementsPanel_ = nullptr;
-	padHints_ = nullptr;
 	carousel_ = carouselWanted_ && gridStyle;
 	SetSpacing(carousel_ ? 0.0f : 10.0f);
 
 	// Wraps the buttons onto another row when the screen is too narrow for them.
-	FlowLayout *topBar = new FlowLayout(new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(carousel_ ? 16 : 0, 12, 8, 0)));
+	FlowLayout *topBar = new FlowLayout(new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(carousel_ ? HOME_MARGIN : 0, 12, 8, 0)));
 	topBar->SetSpacing(10.0f);
 	topBar->SetRowSpacing(10.0f);
 	// In the row of covers, the games come first, and this goes below them.
@@ -795,7 +858,7 @@ void GameBrowser::Refresh() {
 	}
 
 	// Recent isn't a real folder, so it gets no path or refresh.
-	const bool isRecent = path_.GetPath().ToString() == "!RECENT";
+	const bool isRecent = path_.GetPath().ToString() == "!RECENT" || path_.GetPath().ToString() == "!FAVORITES";
 
 	std::string pathStr = path_.GetPath().IsNetworkRoot() ? std::string(mm->T("Network")) : GetFriendlyPath(path_.GetPath(), aliasMatch_, aliasDisplay_);
 
@@ -844,7 +907,7 @@ void GameBrowser::Refresh() {
 
 	TextView *pathView = nullptr;
 	if (!isRecent) {
-		pathView = new TextView(pathStr, ALIGN_VCENTER | FLAG_WRAP_TEXT, true, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, carousel_ ? Margins(18, 8, 8, 8) : Margins(8, 0, 8, 0)));
+		pathView = new TextView(pathStr, ALIGN_VCENTER | FLAG_WRAP_TEXT, true, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, carousel_ ? Margins(HOME_MARGIN, 8, 8, 8) : Margins(8, 0, 8, 0)));
 		if (!carousel_) {
 			Add(pathView);
 		}
@@ -888,12 +951,12 @@ void GameBrowser::Refresh() {
 	gridSettingsChoice->OnClick.Handle(this, &GameBrowser::GridSettingsClick);
 
 	if (carousel_) {
-		const float height = 80.0f * CAROUSEL_SELECTED_SCALE * g_Config.fGameGridScale;
-		carouselScroll_ = new ScrollView(ORIENT_HORIZONTAL, new LinearLayoutParams(FILL_PARENT, height + 28.0f));
+		carouselScroll_ = new ScrollView(ORIENT_HORIZONTAL, new LinearLayoutParams(FILL_PARENT, Astro::SelectedTileSize() + 38.0f));
+		carouselScroll_->SetShadows(false);
 		carouselScroll_->SetTag("Carousel");
 		LinearLayout *covers = new LinearLayoutList(ORIENT_HORIZONTAL, new LinearLayoutParams(WRAP_CONTENT, FILL_PARENT));
-		covers->SetSpacing(14.0f);
-		covers->SetPadding(Margins(16, 0, 16, 0));
+		covers->SetSpacing(12.0f);
+		covers->SetPadding(Margins(HOME_MARGIN, 6, HOME_MARGIN, 0));
 		gameList_ = covers;
 		carouselScroll_->Add(covers);
 	} else if (gridStyle) {
@@ -979,6 +1042,8 @@ void GameBrowser::Refresh() {
 	if (carousel_) {
 		if (gameButtons.empty()) {
 			// Nothing to play here, so choosing a folder comes first.
+			TextView *title = Add(new TextView(mm->T(listingPending_ ? "Loading..." : isRecent ? "Nothing here yet" : "No games in this folder"), ALIGN_LEFT | FLAG_WRAP_TEXT, false, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(HOME_MARGIN, 24, HOME_MARGIN, 4))));
+			title->SetTextSize(TextSize::Big);
 			Add(topBar);
 			if (pathView) {
 				Add(pathView);
@@ -986,16 +1051,17 @@ void GameBrowser::Refresh() {
 			Add(carouselScroll_);
 		} else {
 			AddCarouselPanels();
-			Add(topBar);
-			if (pathView) {
-				Add(pathView);
-			}
+			// The panel has all of these.
+			delete topBar;
+			delete pathView;
+			topBar = nullptr;
+			pathView = nullptr;
 		}
 	}
 	auto makeCarouselItem = [&](GameButton *button) {
 		if (carousel_) {
 			button->SetCarousel(true);
-			button->ReplaceLayoutParams(new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity::G_VCENTER));
+			button->ReplaceLayoutParams(new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT));
 		}
 		return button;
 	};
@@ -1072,9 +1138,13 @@ void GameBrowser::Refresh() {
 		focusPath_.clear();
 	}
 
+	if (carousel_ && !gameButtons.empty()) {
+		gameList_->Add(new PlusTile())->OnClick.Add([this](UI::EventParams &) { AddGames(); });
+	}
+
 	// Show a button to toggle pinning at the very end.
 	// TODO: That's not very friendly.
-	if ((browseFlags_ & BrowseFlags::PIN) && !path_.GetPath().empty()) {
+	if ((browseFlags_ & BrowseFlags::PIN) && !path_.GetPath().empty() && topBar) {
 		std::string caption = ""; // IsCurrentPathPinned() ? "-" : "+";
 		if (!gridStyle) {
 			caption = IsCurrentPathPinned() ? mm->T("UnpinPath", "Unpin") : mm->T("PinPath", "Pin");
@@ -1090,9 +1160,9 @@ void GameBrowser::Refresh() {
 		Add(new TextView(mm->T("UseBrowseOrLoad", "Use Browse to choose a folder, or Load to choose a file.")));
 	}
 
-	if (!lastText_.empty()) {
+	if (!lastText_.empty() && topBar) {
 		Add(new Spacer());
-		Choice *lastChoice = Add(new Choice(lastText_, ImageID("I_LINK_OUT"), new UI::LinearLayoutParams(UI::WRAP_CONTENT, UI::WRAP_CONTENT, Margins(carousel_ ? 16 : 0, 0, 0, 12))));
+		Choice *lastChoice = Add(new Choice(lastText_, ImageID("I_LINK_OUT"), new UI::LinearLayoutParams(UI::WRAP_CONTENT, UI::WRAP_CONTENT, Margins(carousel_ ? HOME_MARGIN : 0, 0, 0, 12))));
 		lastChoice->OnClick.Add([lastLink = lastLink_](UI::EventParams &) {
 			System_LaunchUrl(LaunchUrlType::BROWSER_URL, lastLink.c_str());
 		});

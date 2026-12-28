@@ -252,6 +252,7 @@ enum class BackgroundAnimation {
 	BOUNCING_ICON = 5,
 	FLOATING_SYMBOLS_COLORED = 6,
 	NETWORK = 7,
+	PARTICLES = 8,
 };
 
 // iOS only
