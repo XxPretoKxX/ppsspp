@@ -331,6 +331,10 @@ class LogoView : public UI::InertView {
 public:
 	LogoView(UI::LayoutParams *layoutParams) : UI::InertView(layoutParams) {}
 	void Draw(UIContext &dc) override {
+		if (bounds_.w < 140.0f) {
+			// The buttons need the space, on a narrow phone.
+			return;
+		}
 		const uint32_t color = dc.GetTheme().infoStyle.fgColor;
 		dc.DrawText(dc.GetTheme().uiFontBig, "AstroPlay", bounds_.x + 4.0f, bounds_.y + 4.0f, color, ALIGN_TOPLEFT);
 		auto mm = GetI18NCategory(I18NCat::MAINMENU);
