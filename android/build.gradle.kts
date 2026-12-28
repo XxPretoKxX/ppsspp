@@ -193,7 +193,7 @@ android {
 	productFlavors {
 		create("normal") {
 			isDefault = true
-			applicationId = "org.ppsspp.ppsspp"
+			applicationId = "com.xxpretokxx.astroplay"
 			dimension = "variant"
 			externalNativeBuild {
 				cmake {
