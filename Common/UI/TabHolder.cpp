@@ -58,7 +58,9 @@ TabHolder::TabHolder(Orientation orientation, float stripSize, TabHolderFlags fl
 	}
 	tabStrip_->OnChoice.Handle(this, &TabHolder::OnTabClick);
 
-	Add(new Spacer(4.0f))->SetSeparator();
+	Spacer *separator = Add(new Spacer(4.0f));
+	separator->SetSeparator();
+	separator_ = separator;
 
 	ViewGroup *contentHolder_ = new LinearLayout(ORIENT_VERTICAL, new LinearLayoutParams(FILL_PARENT, FILL_PARENT, 1.0f));
 	if (bannerView) {
@@ -68,6 +70,11 @@ TabHolder::TabHolder(Orientation orientation, float stripSize, TabHolderFlags fl
 	contents_ = contentHolder_->Add(new AnchorLayout(new LinearLayoutParams(FILL_PARENT, FILL_PARENT, 1.0f)));
 	contents_->SetClip(true);
 	Add(contentHolder_);
+}
+
+void TabHolder::HideTabs() {
+	tabScroll_->SetVisibility(V_GONE);
+	separator_->SetVisibility(V_GONE);
 }
 
 void TabHolder::AddBack(UIScreen *parent) {

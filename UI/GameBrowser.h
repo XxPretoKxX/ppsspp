@@ -33,6 +33,7 @@ enum class BrowseFlags {
 };
 ENUM_CLASS_BITOPS(BrowseFlags);
 
+class HeroView;
 class PlayButton;
 class InfoPanel;
 
@@ -67,6 +68,9 @@ public:
 		carouselWanted_ = carousel;
 		refreshPending_ = true;
 	}
+
+	// The selected cover, or empty if it's not showing the row of covers.
+	Path SelectedGame() const { return carousel_ ? selectedPath_ : Path(); }
 
 	void SetHomePath(const Path &path) {
 		homePath_ = path;
@@ -115,6 +119,7 @@ private:
 	int centerFrames_ = 0;  // Keep the selected cover centered while it's growing.
 	double lastPanelUpdate_ = 0.0;
 	UI::ScrollView *carouselScroll_ = nullptr;
+	HeroView *hero_ = nullptr;
 	PlayButton *playButton_ = nullptr;
 	InfoPanel *timePanel_ = nullptr;
 	InfoPanel *spacePanel_ = nullptr;

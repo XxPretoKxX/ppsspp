@@ -361,6 +361,11 @@ private:
 	}
 };
 
+static bool IsLightTheme(const UIContext &dc) {
+	const uint32_t c = dc.GetTheme().backgroundColor;
+	return (c & 0xFF) + ((c >> 8) & 0xFF) + ((c >> 16) & 0xFF) > 3 * 160;
+}
+
 // AstroPlay: a slowly drifting network of dots, with lines between the ones that are close.
 class NetworkAnimation : public Animation {
 public:
@@ -384,6 +389,10 @@ public:
 
 		// At most MAX_DOTS * (MAX_DOTS - 1) / 2 lines of 6 vertices, which fits in the UI vertex buffer.
 		const ImageID white = dc.GetTheme().whiteImage;
+		// Gray on white, a cold white on dark. ABGR.
+		const bool light = IsLightTheme(dc);
+		const uint32_t color = light ? 0xFFA89C94 : 0xFFFFE7E0;
+		const float strongest = light ? 0.6f : 0.3f;
 		for (size_t i = 0; i < pos_.size(); i++) {
 			for (size_t j = i + 1; j < pos_.size(); j++) {
 				const float dx = pos_[i].x - pos_[j].x;
@@ -392,11 +401,11 @@ public:
 				if (dist >= linkDist_)
 					continue;
 				const float strength = 1.0f - dist / linkDist_;
-				dc.Draw()->Line(white, pos_[i].x, pos_[i].y, pos_[j].x, pos_[j].y, 0.6f, colorAlpha(COLOR_GRAY, alpha * 0.6f * strength));
+				dc.Draw()->Line(white, pos_[i].x, pos_[i].y, pos_[j].x, pos_[j].y, 0.6f, colorAlpha(color, alpha * strongest * strength));
 			}
 		}
 		for (size_t i = 0; i < pos_.size(); i++) {
-			dc.Draw()->FillCircle(pos_[i].x, pos_[i].y, dots_[i].radius, 12, colorAlpha(COLOR_GRAY, alpha * 0.6f));
+			dc.Draw()->FillCircle(pos_[i].x, pos_[i].y, dots_[i].radius, 12, colorAlpha(color, alpha * strongest));
 		}
 
 		dc.Flush();
@@ -409,7 +418,6 @@ private:
 		float speedX, speedY, phaseX, phaseY;
 	};
 
-	static constexpr uint32_t COLOR_GRAY = 0xFFA89C94;  // ABGR
 	static constexpr float DRIFT = 26.0f;
 	static constexpr int MAX_DOTS = 100;
 
@@ -444,11 +452,6 @@ private:
 		lastH_ = h;
 	}
 };
-
-static bool IsLightTheme(const UIContext &dc) {
-	const uint32_t c = dc.GetTheme().backgroundColor;
-	return (c & 0xFF) + ((c >> 8) & 0xFF) + ((c >> 16) & 0xFF) > 3 * 160;
-}
 
 // TODO: Add more styles. Remember to add to the enum in ConfigValues.h and the selector in GameSettings too.
 
@@ -635,4 +638,76 @@ void DrawGameBackground(UIContext &dc, const Path &gamePath, Lin::Vec3 focus, fl
 		dc.RebindTexture();
 		dc.Flush();
 	}
+}
+
+static void RectHGradient(UIContext &dc, const Bounds &b, uint32_t left, uint32_t right) {
+	DrawBuffer *draw = dc.Draw();
+	draw->V(b.x, b.y, left, 0, 0);
+	draw->V(b.x2(), b.y, right, 0, 0);
+	draw->V(b.x2(), b.y2(), right, 0, 0);
+	draw->V(b.x, b.y, left, 0, 0);
+	draw->V(b.x2(), b.y2(), right, 0, 0);
+	draw->V(b.x, b.y2(), left, 0, 0);
+}
+
+// AstroPlay: the selected game's art behind the home screen, or a glow in the given color if it has none,
+// faded into the background color on the left and below, where the text and the covers go.
+void DrawHeroBackground(UIContext &dc, Draw::Texture *texture, uint32_t tint, double age, float alpha) {
+	const Bounds bounds = dc.GetBounds();
+	const uint32_t bg = dc.GetTheme().backgroundColor;
+	alpha = std::clamp(alpha, 0.0f, 1.0f);
+	if (alpha <= 0.0f) {
+		return;
+	}
+
+	if (texture) {
+		// Fill the screen, and zoom in very slowly.
+		const float t = std::min((float)age / 18.0f, 1.0f);
+		const float zoom = 1.04f + 0.08f * t * (2.0f - t);
+		const float aspect = (float)texture->Width() / (float)texture->Height();
+		const float w = std::max(bounds.w, bounds.h * aspect) * zoom;
+		const Bounds art = Bounds::FromCenterWH(bounds.centerX(), bounds.centerY(), w, w / aspect);
+		dc.Flush();
+		dc.GetDrawContext()->BindTexture(0, texture);
+		dc.Draw()->DrawTexRect(art, 0, 0, 1, 1, whiteAlpha(alpha));
+		dc.Flush();
+		dc.RebindTexture();
+	}
+
+	dc.Flush();
+	dc.BeginNoTex();
+	if (!texture) {
+		const float cx = bounds.x + bounds.w * 0.75f;
+		const float cy = bounds.y + bounds.h * 0.15f;
+		const float rx = bounds.w * 0.65f;
+		const float ry = bounds.h * 0.95f;
+		// Two rings, for a softer falloff than a straight line.
+		const uint32_t c0 = colorAlpha(tint, alpha * 0.75f);
+		const uint32_t c1 = colorAlpha(tint, alpha * 0.28f);
+		const uint32_t c2 = colorAlpha(tint, 0.0f);
+		const int segments = 64;
+		for (int i = 0; i < segments; i++) {
+			const float a = (float)i * 6.2831853f / segments;
+			const float b = (float)(i + 1) * 6.2831853f / segments;
+			const float ax = cosf(a) * rx, ay = sinf(a) * ry, bx = cosf(b) * rx, by = sinf(b) * ry;
+			DrawBuffer *d = dc.Draw();
+			d->V(cx, cy, c0, 0, 0);
+			d->V(cx + ax * 0.45f, cy + ay * 0.45f, c1, 0, 0);
+			d->V(cx + bx * 0.45f, cy + by * 0.45f, c1, 0, 0);
+			d->V(cx + ax * 0.45f, cy + ay * 0.45f, c1, 0, 0);
+			d->V(cx + ax, cy + ay, c2, 0, 0);
+			d->V(cx + bx, cy + by, c2, 0, 0);
+			d->V(cx + ax * 0.45f, cy + ay * 0.45f, c1, 0, 0);
+			d->V(cx + bx, cy + by, c2, 0, 0);
+			d->V(cx + bx * 0.45f, cy + by * 0.45f, c1, 0, 0);
+		}
+	} else {
+		const float midX = bounds.x + bounds.w * 0.42f;
+		RectHGradient(dc, Bounds(bounds.x, bounds.y, midX - bounds.x, bounds.h), colorAlpha(bg, alpha * 0.92f), colorAlpha(bg, alpha * 0.5f));
+		RectHGradient(dc, Bounds(midX, bounds.y, bounds.x2() - midX, bounds.h), colorAlpha(bg, alpha * 0.5f), colorAlpha(bg, alpha * 0.05f));
+		dc.Draw()->RectVGradient(bounds.x, bounds.y, bounds.x2(), bounds.y + bounds.h * 0.25f, colorAlpha(bg, alpha * 0.6f), colorAlpha(bg, 0.0f));
+		dc.Draw()->RectVGradient(bounds.x, bounds.y + bounds.h * 0.4f, bounds.x2(), bounds.y2(), colorAlpha(bg, 0.0f), colorAlpha(bg, alpha));
+	}
+	dc.Flush();
+	dc.Begin();
 }

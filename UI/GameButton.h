@@ -41,8 +41,8 @@ static constexpr float LIST_LEFT_PAD = 9.0f;
 static constexpr float LIST_INFO_SIZE = 64.0f;
 
 // The covers in the home screen's row, relative to the grid's size.
-static constexpr float CAROUSEL_SCALE = 1.15f;
-static constexpr float CAROUSEL_SELECTED_SCALE = 1.9f;
+static constexpr float CAROUSEL_SCALE = 1.1f;
+static constexpr float CAROUSEL_SELECTED_SCALE = 1.55f;
 
 enum class GameButtonType {
 	Game,

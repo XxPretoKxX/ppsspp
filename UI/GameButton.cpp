@@ -135,6 +135,39 @@ static const ImageID regionIcons[(int)GameRegion::COUNT] = {
 	ImageID("I_FLAG_KO"),
 };
 
+// AstroPlay: the bound texture, with rounded corners.
+static void DrawRoundedTexture(UIContext &dc, const Bounds &b, float radius, uint32_t color) {
+	const int steps = 8;
+	float px = 0.0f, py = 0.0f;
+	float firstX = 0.0f, firstY = 0.0f;
+	const float cx = b.centerX(), cy = b.centerY();
+	auto vertex = [&](float x, float y) {
+		dc.Draw()->V(x, y, color, (x - b.x) / b.w, (y - b.y) / b.h);
+	};
+	for (int corner = 0; corner < 4; corner++) {
+		const float ox = (corner == 0 || corner == 3) ? b.x2() - radius : b.x + radius;
+		const float oy = (corner == 0 || corner == 1) ? b.y2() - radius : b.y + radius;
+		for (int i = 0; i <= steps; i++) {
+			const float angle = ((float)corner + (float)i / steps) * 1.5707963f;
+			const float x = ox + cosf(angle) * radius;
+			const float y = oy + sinf(angle) * radius;
+			if (corner == 0 && i == 0) {
+				firstX = x;
+				firstY = y;
+			} else {
+				vertex(cx, cy);
+				vertex(px, py);
+				vertex(x, y);
+			}
+			px = x;
+			py = y;
+		}
+	}
+	vertex(cx, cy);
+	vertex(px, py);
+	vertex(firstX, firstY);
+}
+
 void GameButton::Draw(UIContext &dc) {
 	// Like the XMB, only the selected game plays its video. Only keyboard/gamepad focus selects, since with
 	// touch or the mouse, getting a video to play without launching the game was too fiddly.
@@ -267,13 +300,21 @@ void GameButton::Draw(UIContext &dc) {
 			overlayBounds.y += iconYOffset * 2;
 		}
 
-		if (HasFocus()) {
+		if (carousel_) {
+			dc.Draw()->Flush();
+			dc.RebindTexture();
+			dc.DrawRectDropShadow(iconBounds, selected_ ? 16.0f : 8.0f, 0.7f, 0);
+			if (selected_) {
+				// A solid ring around it.
+				dc.FillRoundRect(Drawable(dc.GetTheme().infoStyle.fgColor), iconBounds.Expand(3.0f), 16.0f);
+			}
+			dc.Draw()->Flush();
+		} else if (HasFocus()) {
 			dc.Draw()->Flush();
 			dc.RebindTexture();
 			float pulse = sin(time_now_d() * 7.0) * 0.25 + 0.8;
 
-			// In the row of covers, the theme's focus color shows on a white background too.
-			dc.DrawRectDropShadow(iconBounds, 10.0f, pulse, carousel_ ? style.background.color : style.fgColor);
+			dc.DrawRectDropShadow(iconBounds, 10.0f, pulse, style.fgColor);
 			dc.Draw()->Flush();
 		} else {
 			dc.Draw()->Flush();
@@ -284,7 +325,11 @@ void GameButton::Draw(UIContext &dc) {
 
 		dc.Draw()->Flush();
 		dc.GetDrawContext()->BindTexture(0, texture);
-		dc.Draw()->DrawTexRect(iconBounds, 0, 0, 1, 1, 0xFFFFFFFF);
+		if (carousel_) {
+			DrawRoundedTexture(dc, iconBounds, 14.0f, whiteAlpha(0.8f + 0.2f * selectAnim_));
+		} else {
+			dc.Draw()->DrawTexRect(iconBounds, 0, 0, 1, 1, 0xFFFFFFFF);
+		}
 		dc.Draw()->Flush();
 	}
 

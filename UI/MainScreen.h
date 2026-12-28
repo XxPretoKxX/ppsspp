@@ -86,11 +86,18 @@ protected:
 	void OnAllowStorage(UI::EventParams &e);
 	void RefreshGamesTab();
 	void AskSearchTerm();
+	void DrawHero(UIContext &dc);
 
 	UI::TabHolder *tabHolder_ = nullptr;
 
 	Path restoreFocusGamePath_;
 	std::vector<GameBrowser *> gameBrowsers_;
+	std::vector<std::string> tabTitles_;
+
+	Path heroPath_;
+	Path previousHeroPath_;
+	double heroStart_ = 0.0;
+	double previousHeroStart_ = 0.0;
 
 	std::vector<HighlightedBackground> highlightedBackgrounds_;
 	Path highlightedGamePath_;

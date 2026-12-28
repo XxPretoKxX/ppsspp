@@ -13,5 +13,6 @@ void UIBackgroundShutdown();
 void DrawGameBackground(UIContext &dc, const Path &gamePath, Lin::Vec3 focus, float alpha);
 void DrawBackground(UIContext &dc, float alpha, Lin::Vec3 focus);
 void DrawBackgroundTexture(UIContext &dc, Draw::Texture *texture, Lin::Vec3 focus, float alpha);
+void DrawHeroBackground(UIContext &dc, Draw::Texture *texture, uint32_t tint, double age, float alpha);
 
 uint32_t GetBackgroundColorWithAlpha(const UIContext &dc);

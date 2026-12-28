@@ -55,6 +55,8 @@
 #include "UI/InstallPkgScreen.h"
 #include "UI/Background.h"
 #include "UI/GameBrowser.h"
+#include "UI/RoundButton.h"
+#include "Common/UI/ScrollView.h"
 #include "Core/Config.h"
 #include "Core/Loaders.h"
 #include "Common/Data/Text/I18n.h"
@@ -286,6 +288,7 @@ void MainScreen::CreateRecentTab() {
 	gameBrowsers_.push_back(tabRecentGames);
 
 	tabHolder_->AddTab(mm->T("Recent"), ImageID::invalid(), tabContainer);
+	tabTitles_.push_back(std::string(mm->T("Recent")));
 	tabRecentGames->OnChoice.Handle(this, &MainScreen::OnGameSelectedInstant);
 	tabRecentGames->OnHoldChoice.Handle(this, &MainScreen::OnGameSelected);
 	tabRecentGames->OnHighlight.Handle(this, &MainScreen::OnGameHighlight);
@@ -315,6 +318,7 @@ GameBrowser *MainScreen::CreateBrowserTab(const Path &path, std::string_view tit
 	gameBrowsers_.push_back(gameBrowser);
 
 	tabHolder_->AddTab(mm->T(title), ImageID::invalid(), tabContainer);
+	tabTitles_.push_back(std::string(mm->T(title)));
 	if (scrollPos) {
 		scrollView->RememberPosition(scrollPos);
 	}
@@ -412,6 +416,7 @@ void MainScreen::CreateViews() {
 	ViewGroup *leftColumn = tabHolder_;
 	tabHolder_->SetTag("MainScreenGames");
 	gameBrowsers_.clear();
+	tabTitles_.clear();
 
 	tabHolder_->SetClip(true);
 
@@ -529,12 +534,35 @@ void MainScreen::CreateViews() {
 			topRow = root_->Add(new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(12, 12, 0, 0))));
 			topRow->Add(new LogoView(new LinearLayoutParams(1.0f)));
 		}
-		topRow->SetSpacing(8.0f);
-		LinearLayout *buttonGroup = topRow->Add(new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT)));
-		buttonGroup->SetSpacing(4.0f);
-		CreateMainButtons(buttonGroup, vertical);
-		topRow->Add(new ClockView(new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT, Margins(0, 0, 8, 0))));
-		leftColumn->ReplaceLayoutParams(new LinearLayoutParams(FILL_PARENT, FILL_PARENT, 1.0f, Margins(12, 0, 0, 0)));
+		if (tabHolder_->GetVisibility() != V_GONE) {
+			tabHolder_->HideTabs();
+			topRow->SetPadding(Margins(4, 0, 12, 0));
+			topRow->Add(new ClockView(new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT)));
+			ScrollView *tabScroll = topRow->Add(new ScrollView(ORIENT_HORIZONTAL, new LinearLayoutParams(1.0f, UI::Gravity::G_VCENTER)));
+			LinearLayout *tabs = tabScroll->Add(new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT)));
+			tabs->SetSpacing(6.0f);
+			for (int i = 0; i < (int)tabTitles_.size(); i++) {
+				tabs->Add(new PillTab(tabTitles_[i], [this, i]() { return tabHolder_->GetCurrentTab() == i; }))->OnClick.Add([this, i](UI::EventParams &) {
+					tabHolder_->SetCurrentTab(i);
+				});
+			}
+		}
+		topRow->SetSpacing(4.0f);
+		if (System_GetPropertyBool(SYSPROP_HAS_TEXT_INPUT_DIALOG)) {
+			topRow->Add(new RoundButton(ImageID("I_SEARCH"), mm->T("Search")))->OnClick.Add([this](UI::EventParams &) {
+				AskSearchTerm();
+			});
+		}
+		topRow->Add(new RoundButton(ImageID("I_FILE_SAVE"), mm->T("Saves")))->OnClick.Add([this](UI::EventParams &) {
+			screenManager()->push(new SavedataScreen(Path()));
+		});
+		if (System_GetPropertyBool(SYSPROP_HAS_FILE_BROWSER)) {
+			topRow->Add(new RoundButton(ImageID("I_FOLDER_OPEN"), mm->T("Load")))->OnClick.Handle(this, &MainScreen::OnLoadFile);
+		}
+		topRow->Add(new RoundButton(ImageID("I_GEAR"), mm->T("Game Settings", "Settings")))->OnClick.Handle(this, &MainScreen::OnGameSettings);
+		// The credits have to stay reachable: this is a modified PPSSPP, under the GPL.
+		topRow->Add(new RoundButton(ImageID("I_INFO"), mm->T("About PPSSPP")))->OnClick.Handle(this, &MainScreen::OnCredits);
+		leftColumn->ReplaceLayoutParams(new LinearLayoutParams(FILL_PARENT, FILL_PARENT, 1.0f));
 		root_->Add(leftColumn);
 	}
 
@@ -606,6 +634,20 @@ void MainScreen::CreateViews() {
 }
 
 bool MainScreen::key(const KeyInput &key) {
+	if ((key.flags & KeyInputFlags::DOWN) && tabHolder_ && createdMainTabs_ && GetDeviceOrientation() != DeviceOrientation::Portrait) {
+		// The tabs that would react to these are replaced by our own.
+		const int direction = UI::IsTabLeftKey(key) ? -1 : (UI::IsTabRightKey(key) ? 1 : 0);
+		if (direction != 0) {
+			const int tab = tabHolder_->GetCurrentTab() + direction;
+			if (tab >= 0 && tab < (int)tabTitles_.size()) {
+				tabHolder_->SetCurrentTab(tab);
+				root_->SetDefaultFocusView(gameBrowsers_[tab]);
+				UI::SetFocusedView(nullptr, UI::FocusFlags::CAUSE_OTHER);
+				UI::PlayUISound(UI::UISound::TOGGLE_ON);
+			}
+			return true;
+		}
+	}
 	if (key.flags & KeyInputFlags::DOWN) {
 		if (key.keyCode == NKCODE_F && (key.flags & KEY_MOD_SHORTCUT) && System_GetPropertyBool(SYSPROP_HAS_TEXT_INPUT_DIALOG)) {
 			AskSearchTerm();
@@ -736,7 +778,44 @@ void MainScreen::OnLoadFile(UI::EventParams &e) {
 	}
 }
 
+// AstroPlay: the selected game's art, or a glow in a color of its own.
+void MainScreen::DrawHero(UIContext &dc) {
+	const int tab = tabHolder_->GetCurrentTab();
+	const Path path = tab >= 0 && tab < (int)gameBrowsers_.size() ? gameBrowsers_[tab]->SelectedGame() : Path();
+	const double now = time_now_d();
+	if (path != heroPath_) {
+		previousHeroPath_ = heroPath_;
+		previousHeroStart_ = heroStart_;
+		heroPath_ = path;
+		heroStart_ = now;
+	}
+
+	// The same colors as in the design's reference.
+	static const uint32_t colors[] = { 0xFF1C1CB9, 0xFFEB6325, 0xFF3D8015, 0xFF0C41C2, 0xFFED3A7C, 0xFF6E760F, 0xFF5D18BE, 0xFF0762A1, 0xFFCA3843, 0xFF90740E, 0xFFEA3393, 0xFF695547 };
+	auto draw = [&](const Path &game, double start, float alpha) {
+		if (game.empty()) {
+			return;
+		}
+		std::shared_ptr<GameInfo> info = g_gameInfoCache->GetInfo(dc.GetDrawContext(), game, GameInfoFlags::PIC1);
+		Draw::Texture *texture = info->Ready(GameInfoFlags::PIC1) ? info->pic1.texture : nullptr;
+		uint32_t hash = 0;
+		for (char c : game.GetFilename()) {
+			hash = hash * 31 + (uint8_t)c;
+		}
+		DrawHeroBackground(dc, texture, colors[hash % ARRAY_SIZE(colors)], now - start, alpha);
+	};
+	const float fade = std::clamp((float)(now - heroStart_) / 0.5f, 0.0f, 1.0f);
+	if (fade < 1.0f) {
+		draw(previousHeroPath_, previousHeroStart_, 1.0f - fade);
+	}
+	draw(heroPath_, heroStart_, fade);
+}
+
 void MainScreen::DrawBackground(UIContext &dc) {
+	if (tabHolder_ && createdMainTabs_ && GetDeviceOrientation() != DeviceOrientation::Portrait) {
+		DrawHero(dc);
+		return;
+	}
 	if (highlightedBackgrounds_.empty()) {
 		return;
 	}

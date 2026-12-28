@@ -48,6 +48,8 @@ public:
 	LinearLayout *Container() { return tabContainer_; }
 	// AstroPlay: the row with the tabs, to add things to the right of them. Null for vertical tabs or with a back button.
 	LinearLayout *TopRow() { return topRow_; }
+	// For when something else in the top row switches tabs.
+	void HideTabs();
 
 	const std::vector<ViewGroup *> &GetTabContentViews() const {
 		return tabs_;
@@ -65,6 +67,7 @@ private:
 	View *bannerView_ = nullptr;
 	LinearLayout *tabContainer_ = nullptr;
 	LinearLayout *topRow_ = nullptr;
+	View *separator_ = nullptr;
 	ChoiceStrip *tabStrip_ = nullptr;
 	ScrollView *tabScroll_ = nullptr;
 	ViewGroup *contents_ = nullptr;
