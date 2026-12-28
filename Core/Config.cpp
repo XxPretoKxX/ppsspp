@@ -238,9 +238,9 @@ static int GameBrowserViewFromGridView(int legacyGridView, GameBrowserViewMode d
 }
 
 // Recent, Games and Homebrew switch everyone to the list, ignoring the old setting. Remote keeps it.
-static int DefaultGameBrowserView1() { return (int)GameBrowserViewMode::LIST; }
-static int DefaultGameBrowserView2() { return (int)GameBrowserViewMode::LIST; }
-static int DefaultGameBrowserView3() { return (int)GameBrowserViewMode::LIST; }
+static int DefaultGameBrowserView1() { return (int)GameBrowserViewMode::GRID; }
+static int DefaultGameBrowserView2() { return (int)GameBrowserViewMode::GRID; }
+static int DefaultGameBrowserView3() { return (int)GameBrowserViewMode::GRID; }
 static int DefaultGameBrowserView4() { return GameBrowserViewFromGridView(g_Config.iLegacyGridView4, GameBrowserViewMode::LIST); }
 
 static float DefaultGameGridScale() {
@@ -283,7 +283,7 @@ static constexpr const char *autoLoadSaveStateNames[] = { "Off", "Oldest Save", 
 static constexpr const char *uiSoundStyleNames[] = { "PPSSPP", "PSP sounds" };
 static constexpr const char *homeScreenStyleNames[] = { "PPSSPP", "PSP firmware" };
 
-static constexpr const char *backgroundAnimationNames[] = { "No animation", "Floating symbols", "Recent games", "Waves", "Moving background", "Bouncing icon", "Colored floating symbols" };
+static constexpr const char *backgroundAnimationNames[] = { "No animation", "Floating symbols", "Recent games", "Waves", "Moving background", "Bouncing icon", "Colored floating symbols", "Dots and lines" };
 
 static constexpr const char *notificationPosNames[] = { "None", "Bottom Left", "Bottom Center", "Bottom Right", "Top Left", "Top Center", "Top Right", "Center Left", "Center Right" };
 
@@ -496,7 +496,7 @@ static constexpr ConfigSetting generalSettings[] = {
 	ConfigSetting("ScreenRotation", SETTING(g_Config, iScreenRotation), ROTATION_AUTO, CfgFlag::DEFAULT),
 #endif
 
-	ConfigSetting("BackgroundAnimation", SETTING(g_Config, iBackgroundAnimation), (int)BackgroundAnimation::WAVE, CfgFlag::DEFAULT)
+	ConfigSetting("BackgroundAnimation", SETTING(g_Config, iBackgroundAnimation), (int)BackgroundAnimation::NETWORK, CfgFlag::DEFAULT)
 		.Label(I18NCat::SYSTEM, "UI background animation").Choices(backgroundAnimationNames),
 	ConfigSetting("TransparentBackground", SETTING(g_Config, bTransparentBackground), true, CfgFlag::DEFAULT)
 		.Label(I18NCat::SYSTEM, "Transparent UI background"),
@@ -1625,7 +1625,7 @@ static constexpr ConfigSetting upgradeSettings[] = {
 };
 
 static constexpr ConfigSetting themeSettings[] = {
-	ConfigSetting("ThemeName", SETTING(g_Config, sThemeName), "Default", CfgFlag::DEFAULT),
+	ConfigSetting("ThemeName", SETTING(g_Config, sThemeName), "AstroPlay", CfgFlag::DEFAULT),
 };
 
 static constexpr ConfigSetting vrSettings[] = {
@@ -2830,6 +2830,11 @@ bool PlayTimeTracker::GetPlayedTimeString(std::string_view gameId, std::string *
 
 	*str = ApplySafeSubstitutions(ga->T("Time Played: %1h %2m %3s"), hours, minutes, seconds);
 	return true;
+}
+
+int PlayTimeTracker::GetPlayedSeconds(std::string_view gameId) const {
+	auto iter = tracker_.find(gameId);
+	return iter == tracker_.end() ? 0 : iter->second.totalTimePlayed;
 }
 
 // This matches exactly the old shift-based curve.

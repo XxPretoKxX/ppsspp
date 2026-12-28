@@ -85,6 +85,7 @@ protected:
 	void OnDownloadUpgrade(UI::EventParams &e);
 	void OnAllowStorage(UI::EventParams &e);
 	void RefreshGamesTab();
+	void AskSearchTerm();
 
 	UI::TabHolder *tabHolder_ = nullptr;
 

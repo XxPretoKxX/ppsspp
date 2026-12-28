@@ -33,6 +33,13 @@ enum class BrowseFlags {
 };
 ENUM_CLASS_BITOPS(BrowseFlags);
 
+class PlayButton;
+class InfoPanel;
+
+namespace UI {
+class ScrollView;
+}
+
 class GameBrowser : public UI::LinearLayout {
 public:
 	GameBrowser(int token, const Path &path, BrowseFlags browseFlags, bool portrait, int *viewMode, ScreenManager *screenManager, std::string_view lastText, std::string_view lastLink, UI::LayoutParams *layoutParams = nullptr);
@@ -50,7 +57,14 @@ public:
 	void Measure(const UIContext &dc, UI::MeasureSpec horiz, UI::MeasureSpec vert) override;
 	void Draw(UIContext &dc) override;
 	void Update() override;
+	bool SetFocus(UI::FocusFlags cause) override;
 	void RequestRefresh() {
+		refreshPending_ = true;
+	}
+
+	// AstroPlay: shows the games as a row of covers with a play button and info panels, when in grid mode.
+	void SetCarousel(bool carousel) {
+		carouselWanted_ = carousel;
 		refreshPending_ = true;
 	}
 
@@ -69,6 +83,9 @@ protected:
 
 private:
 	bool IsCurrentPathPinned();
+	void SelectGame(const Path &path, bool scroll);
+	void AddCarouselPanels();
+	void UpdateSelectedInfo();
 	std::vector<Path> GetPinnedPaths() const;
 
 	void GameButtonClick(UI::EventParams &e);
@@ -90,6 +107,20 @@ private:
 	// Same as gameList_ in the grid view, else null.
 	UI::GridLayoutList *gameGrid_ = nullptr;
 	PathBrowser path_;
+
+	bool carouselWanted_ = false;
+	bool carousel_ = false;
+	Path selectedPath_;
+	bool selectedInfoPending_ = false;
+	int centerFrames_ = 0;  // Keep the selected cover centered while it's growing.
+	double lastPanelUpdate_ = 0.0;
+	UI::ScrollView *carouselScroll_ = nullptr;
+	PlayButton *playButton_ = nullptr;
+	InfoPanel *timePanel_ = nullptr;
+	InfoPanel *spacePanel_ = nullptr;
+	InfoPanel *padPanel_ = nullptr;
+	InfoPanel *achievementsPanel_ = nullptr;
+	UI::TextView *padHints_ = nullptr;
 	int *viewMode_ = nullptr;
 	BrowseFlags browseFlags_;
 	std::string lastText_;

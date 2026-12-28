@@ -39,9 +39,11 @@ TabHolder::TabHolder(Orientation orientation, float stripSize, TabHolderFlags fl
 			}
 			Add(container);
 		} else {
-			tabScroll_ = new ScrollView(orientation, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT));
+			topRow_ = new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT));
+			tabScroll_ = new ScrollView(orientation, new LinearLayoutParams(1.0f));
 			tabScroll_->Add(tabStrip_);
-			Add(tabScroll_);
+			topRow_->Add(tabScroll_);
+			Add(topRow_);
 		}
 	} else {
 		tabContainer_ = new LinearLayout(ORIENT_VERTICAL, new LayoutParams(stripSize, FILL_PARENT));

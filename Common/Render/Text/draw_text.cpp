@@ -130,6 +130,10 @@ void TextDrawer::DrawString(DrawBuffer &target, const FontStyle &style, float sc
 		return;
 	}
 
+	// AstroPlay: a dark shadow behind dark text (light themes) only makes it blurry.
+	if ((color & 0xFF) + ((color >> 8) & 0xFF) + ((color >> 16) & 0xFF) < 3 * 96) {
+		align &= ~FLAG_DROP_SHADOW;
+	}
 	const bool dropShadow = (align & FLAG_DROP_SHADOW) != 0;
 	target.Flush(true);
 

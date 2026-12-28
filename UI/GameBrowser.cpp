@@ -44,6 +44,15 @@
 #include "UI/GameButton.h"
 #include "UI/RemoteISOScreen.h"
 #include "UI/SavedataScreen.h"
+#include "UI/ControlMappingScreen.h"
+#include "UI/GameInfoCache.h"
+#include "UI/RetroAchievementScreens.h"
+#include "Common/Data/Color/RGBAUtil.h"
+#include "Common/Data/Text/Parsers.h"
+#include "Common/File/DiskFree.h"
+#include "Common/UI/ScrollView.h"
+#include "Core/KeyMap.h"
+#include "Core/RetroAchievements.h"
 #include "UI/Store.h"
 #include "UI/UploadScreen.h"
 #include "UI/Background.h"
@@ -327,6 +336,17 @@ void GameBrowser::Update() {
 	if (search_.searchPending) {
 		search_.ApplySearchFilter(gameList_, false);
 	}
+	if (centerFrames_ > 0 && carouselScroll_) {
+		centerFrames_--;
+		for (int i = 0; i < gameList_->GetNumSubviews(); i++) {
+			GameButton *button = dynamic_cast<GameButton *>(gameList_->GetViewByIndex(i));
+			if (button && button->GetPath() == selectedPath_) {
+				carouselScroll_->ScrollToCenter(button);
+				break;
+			}
+		}
+	}
+	UpdateSelectedInfo();
 }
 
 void GameBrowser::Measure(const UIContext &dc, UI::MeasureSpec horiz, UI::MeasureSpec vert) {
@@ -414,6 +434,237 @@ static bool IsValidPBP(const Path &path, bool allowHomebrew) {
 	return true;
 }
 
+// AstroPlay: the dark play button under the row of covers.
+class PlayButton : public UI::Clickable {
+public:
+	PlayButton(UI::LayoutParams *layoutParams) : UI::Clickable(layoutParams) {}
+
+	void SetInfo(std::string_view info) { info_ = info; }
+	void Draw(UIContext &dc) override {
+		using namespace UI;
+		// The selected style is the theme's strong color, so use that all the time, and the pressed one for feedback.
+		const Style &style = down_ || HasFocus() ? dc.GetTheme().itemDownStyle : dc.GetTheme().itemFocusedStyle;
+		dc.FillRoundRect(style.background, bounds_, dc.GetTheme().choiceRoundRadius);
+		dc.Flush();
+		dc.RebindTexture();
+		dc.Draw()->DrawImage(ImageID("I_PLAY"), bounds_.x + 34.0f, bounds_.centerY(), 0.7f, style.fgColor, ALIGN_CENTER);
+		auto mm = GetI18NCategory(I18NCat::MAINMENU);
+		const Bounds text(bounds_.x + 64.0f, bounds_.y, bounds_.w - 72.0f, bounds_.h);
+		if (info_.empty()) {
+			dc.DrawTextRectSqueeze(dc.GetTheme().uiFontBig, mm->T("Play"), text, style.fgColor, ALIGN_VCENTER);
+		} else {
+			dc.DrawTextRectSqueeze(dc.GetTheme().uiFontBig, mm->T("Play"), Bounds(text.x, text.y + 5.0f, text.w, 34.0f), style.fgColor, ALIGN_VCENTER);
+			dc.DrawTextRectSqueeze(dc.GetTheme().uiFontTiny, info_, Bounds(text.x, text.y2() - 27.0f, text.w, 20.0f), style.fgColor, ALIGN_VCENTER);
+		}
+	}
+	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override {
+		w = 230.0f;
+		h = 68.0f;
+	}
+	std::string DescribeText() const override {
+		auto mm = GetI18NCategory(I18NCat::MAINMENU);
+		return std::string(mm->T("Play")) + " " + info_;
+	}
+
+private:
+	std::string info_;
+};
+
+// AstroPlay: a small box with an icon, a caption and a value.
+class InfoPanel : public UI::Clickable {
+public:
+	InfoPanel(ImageID icon, std::string_view caption, UI::LayoutParams *layoutParams)
+		: UI::Clickable(layoutParams), icon_(icon), caption_(caption) {}
+
+	void SetValue(std::string_view value) { value_ = value; }
+	void Draw(UIContext &dc) override {
+		using namespace UI;
+		Style style = dc.GetTheme().itemStyle;
+		if (HasFocus()) style = dc.GetTheme().itemFocusedStyle;
+		if (down_) style = dc.GetTheme().itemDownStyle;
+		dc.FillRoundRect(style.background, bounds_, dc.GetTheme().choiceRoundRadius);
+		dc.Flush();
+		dc.RebindTexture();
+		const AtlasImage *image = dc.Draw()->GetAtlas()->getImage(icon_);
+		if (image && image->h > 0) {
+			dc.Draw()->DrawImage(icon_, bounds_.x + 28.0f, bounds_.centerY(), 30.0f / std::max(image->w, image->h), style.fgColor, ALIGN_CENTER);
+		} else {
+			// There's no clock in the atlas, so draw one.
+			const float cx = bounds_.x + 28.0f;
+			const float cy = bounds_.centerY();
+			const ImageID white = dc.GetTheme().whiteImage;
+			dc.Flush();
+			dc.BeginNoTex();
+			dc.Draw()->Circle(cx, cy, 12.5f, 2.5f, 40, 0.0f, style.fgColor, 1.0f);
+			dc.Draw()->Line(white, cx, cy + 1.0f, cx, cy - 8.0f, 1.2f, style.fgColor);
+			dc.Draw()->Line(white, cx - 1.0f, cy, cx + 6.0f, cy, 1.2f, style.fgColor);
+			dc.Flush();
+			dc.Begin();
+		}
+		const float x = bounds_.x + 52.0f;
+		const float w = bounds_.w - 60.0f;
+		dc.DrawTextRectSqueeze(dc.GetTheme().uiFontTiny, caption_, Bounds(x, bounds_.y + 10.0f, w, 20.0f), colorAlpha(style.fgColor, 0.7f), ALIGN_VCENTER);
+		dc.DrawTextRectSqueeze(dc.GetTheme().uiFontSmall, value_, Bounds(x, bounds_.y + 32.0f, w, 24.0f), style.fgColor, ALIGN_VCENTER);
+	}
+	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override {
+		w = 150.0f;
+		h = 68.0f;
+	}
+	void GetContentDimensionsBySpec(const UIContext &dc, UI::MeasureSpec horiz, UI::MeasureSpec vert, float &w, float &h) const override {
+		GetContentDimensions(dc, w, h);
+		if (horiz.type != UI::UNSPECIFIED) {
+			// Share all of the row's width.
+			w = horiz.size;
+		}
+	}
+	std::string DescribeText() const override { return caption_ + " " + value_; }
+
+private:
+	ImageID icon_;
+	std::string caption_;
+	std::string value_;
+};
+
+// The newest of the game's saves and save states, or 0 if there are none.
+static uint64_t GetLastSaveTime(const GameInfo &info) {
+	uint64_t newest = 0;
+	for (const Path &dir : info.GetSaveDataDirectories()) {
+		std::vector<File::FileInfo> files;
+		File::GetFilesInDir(dir, &files);
+		for (const auto &file : files) {
+			newest = std::max(newest, file.mtime);
+		}
+	}
+	if (!info.id.empty()) {
+		std::vector<File::FileInfo> states;
+		File::GetFilesInDir(GetSysDirectory(DIRECTORY_SAVESTATE), &states, "ppst:");
+		for (const auto &state : states) {
+			if (startsWith(state.name, info.id)) {
+				newest = std::max(newest, state.mtime);
+			}
+		}
+	}
+	return newest;
+}
+
+// The last selected game, to come back to it after playing.
+static Path g_lastSelectedGame;
+
+void GameBrowser::SelectGame(const Path &path, bool scroll) {
+	selectedPath_ = path;
+	selectedInfoPending_ = true;
+	if (scroll) {
+		centerFrames_ = 30;
+	}
+	if (playButton_) {
+		playButton_->SetInfo("");
+	}
+	if (timePanel_) {
+		timePanel_->SetValue("-");
+	}
+	for (int i = 0; gameList_ && i < gameList_->GetNumSubviews(); i++) {
+		GameButton *button = dynamic_cast<GameButton *>(gameList_->GetViewByIndex(i));
+		if (button) {
+			button->SetSelected(button->GetPath() == selectedPath_);
+		}
+	}
+}
+
+void GameBrowser::AddCarouselPanels() {
+	using namespace UI;
+	auto mm = GetI18NCategory(I18NCat::MAINMENU);
+
+	LinearLayout *row = Add(new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(8, 4, 12, 0))));
+	row->SetSpacing(10.0f);
+	playButton_ = row->Add(new PlayButton(new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT)));
+	playButton_->OnClick.Add([this](UI::EventParams &) {
+		if (!selectedPath_.empty()) {
+			g_lastSelectedGame = selectedPath_;
+			UI::EventParams e{};
+			e.s = selectedPath_.ToString();
+			OnChoice.Trigger(e);
+		}
+	});
+	timePanel_ = row->Add(new InfoPanel(ImageID::invalid(), mm->T("Play time"), new LinearLayoutParams(1.0f)));
+	timePanel_->OnClick.Add([this](UI::EventParams &) {
+		// The game's own screen, with all the details.
+		if (!selectedPath_.empty()) {
+			UI::EventParams e{};
+			e.s = selectedPath_.ToString();
+			OnHoldChoice.Trigger(e);
+		}
+	});
+	achievementsPanel_ = row->Add(new InfoPanel(ImageID("I_WINNER_CUP"), mm->T("Achievements"), new LinearLayoutParams(1.0f)));
+	achievementsPanel_->OnClick.Add([this](UI::EventParams &) {
+		screenManager_->push(new RetroAchievementsSettingsScreen(Path()));
+	});
+	padPanel_ = row->Add(new InfoPanel(ImageID("I_CONTROLLER"), mm->T("Controller"), new LinearLayoutParams(1.0f)));
+	padPanel_->OnClick.Add([this](UI::EventParams &) {
+		screenManager_->push(new ControlMappingScreen(Path()));
+	});
+	spacePanel_ = row->Add(new InfoPanel(ImageID("I_SDCARD"), mm->T("Free space"), new LinearLayoutParams(1.0f)));
+	spacePanel_->OnClick.Add([this](UI::EventParams &) {
+		screenManager_->push(new SavedataScreen(Path()));
+	});
+
+	padHints_ = Add(new TextView(mm->T("GamepadHints", "Left/Right: choose   Confirm: play   Hold: details   L/R: tabs"), ALIGN_LEFT, true, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(12, 0, 12, 0))));
+	padHints_->SetVisibility(V_GONE);
+	lastPanelUpdate_ = 0.0;
+}
+
+// A gamepad starts at the selected game, rather than at the first cover.
+bool GameBrowser::SetFocus(UI::FocusFlags cause) {
+	for (int i = 0; carousel_ && gameList_ && i < gameList_->GetNumSubviews(); i++) {
+		GameButton *button = dynamic_cast<GameButton *>(gameList_->GetViewByIndex(i));
+		if (button && button->GetPath() == selectedPath_ && button->SetFocus(cause)) {
+			return true;
+		}
+	}
+	return LinearLayout::SetFocus(cause);
+}
+
+void GameBrowser::UpdateSelectedInfo() {
+	if (!carousel_ || !playButton_) {
+		return;
+	}
+	auto mm = GetI18NCategory(I18NCat::MAINMENU);
+
+	if (selectedInfoPending_ && !selectedPath_.empty()) {
+		std::shared_ptr<GameInfo> info = g_gameInfoCache->GetInfo(nullptr, selectedPath_, GameInfoFlags::PARAM_SFO);
+		if (info->Ready(GameInfoFlags::PARAM_SFO)) {
+			selectedInfoPending_ = false;
+			const int seconds = info->id.empty() ? 0 : g_Config.TimeTracker().GetPlayedSeconds(info->id);
+			timePanel_->SetValue(seconds >= 3600 ? StringFromFormat("%dh %02dmin", seconds / 3600, (seconds / 60) % 60) : StringFromFormat("%dmin", seconds / 60));
+
+			const time_t saved = (time_t)GetLastSaveTime(*info);
+			if (saved != 0) {
+				char date[64];
+				// Same order everywhere but in the US, where nobody has asked for it yet.
+				strftime(date, sizeof(date), "%d/%m/%Y %H:%M", localtime(&saved));
+				playButton_->SetInfo(std::string(mm->T("Last save")) + ": " + date);
+			} else {
+				playButton_->SetInfo(mm->T("No saves yet"));
+			}
+		}
+	}
+
+	// These change rarely, and asking for the free space isn't free.
+	const double now = time_now_d();
+	if (lastPanelUpdate_ == 0.0 || now - lastPanelUpdate_ > 3.0) {
+		lastPanelUpdate_ = now;
+		int64_t space = 0;
+		if (free_disk_space(GetSysDirectory(DIRECTORY_PSP), space)) {
+			spacePanel_->SetValue(NiceSizeFormat(space));
+		} else {
+			spacePanel_->SetValue("-");
+		}
+		achievementsPanel_->SetValue(Achievements::IsLoggedIn() ? mm->T("Connected") : mm->T("Sign in"));
+		const bool hasPad = !KeyMap::GetSeenPads().empty();
+		padPanel_->SetValue(hasPad ? mm->T("Connected") : mm->T("None"));
+		padHints_->SetVisibility(hasPad ? UI::V_VISIBLE : UI::V_GONE);
+	}
+}
+
 void GameBrowser::Refresh() {
 	using namespace UI;
 
@@ -429,12 +680,23 @@ void GameBrowser::Refresh() {
 
 	gameList_ = nullptr;
 	gameGrid_ = nullptr;
+	carouselScroll_ = nullptr;
+	playButton_ = nullptr;
+	timePanel_ = nullptr;
+	spacePanel_ = nullptr;
+	padPanel_ = nullptr;
+	achievementsPanel_ = nullptr;
+	padHints_ = nullptr;
+	carousel_ = carouselWanted_ && gridStyle;
 
 	// Wraps the buttons onto another row when the screen is too narrow for them.
 	FlowLayout *topBar = new FlowLayout(new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(0, 12, 8, 0)));
 	topBar->SetSpacing(10.0f);
 	topBar->SetRowSpacing(10.0f);
-	Add(topBar);
+	// In the row of covers, the games come first, and this goes below them.
+	if (!carousel_) {
+		Add(topBar);
+	}
 
 	// Recent isn't a real folder, so it gets no path or refresh.
 	const bool isRecent = path_.GetPath().ToString() == "!RECENT";
@@ -484,8 +746,12 @@ void GameBrowser::Refresh() {
 #endif
 	}
 
+	TextView *pathView = nullptr;
 	if (!isRecent) {
-		Add(new TextView(pathStr, ALIGN_VCENTER | FLAG_WRAP_TEXT, true, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(8, 0, 8, 0))));
+		pathView = new TextView(pathStr, ALIGN_VCENTER | FLAG_WRAP_TEXT, true, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(8, 0, 8, 0)));
+		if (!carousel_) {
+			Add(pathView);
+		}
 	}
 
 	if (browseFlags_ & BrowseFlags::HOMEBREW_STORE) {
@@ -525,7 +791,16 @@ void GameBrowser::Refresh() {
 	gridSettingsChoice->SetRoundCorners(RoundCorners::All);
 	gridSettingsChoice->OnClick.Handle(this, &GameBrowser::GridSettingsClick);
 
-	if (gridStyle) {
+	if (carousel_) {
+		const float height = 80.0f * CAROUSEL_SELECTED_SCALE * g_Config.fGameGridScale;
+		carouselScroll_ = new ScrollView(ORIENT_HORIZONTAL, new LinearLayoutParams(FILL_PARENT, height + 36.0f));
+		carouselScroll_->SetTag("Carousel");
+		LinearLayout *covers = new LinearLayoutList(ORIENT_HORIZONTAL, new LinearLayoutParams(WRAP_CONTENT, FILL_PARENT));
+		covers->SetSpacing(20.0f);
+		covers->SetPadding(Margins(16, 0, 16, 0));
+		gameList_ = covers;
+		carouselScroll_->Add(covers);
+	} else if (gridStyle) {
 		// Measure sets the cell size.
 		gameGrid_ = new UI::GridLayoutList(UI::GridLayoutSettings(), new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(0, 0, 6, 0)));
 		gameList_ = gameGrid_;
@@ -534,7 +809,9 @@ void GameBrowser::Refresh() {
 		gl->SetSpacing(6.0f);
 		gameList_ = gl;
 	}
-	Add(gameList_);
+	if (!carousel_) {
+		Add(gameList_);
+	}
 
 	// Find games in the current directory and create new ones.
 	std::vector<GameButton *> dirButtons;
@@ -603,17 +880,58 @@ void GameBrowser::Refresh() {
 		}
 	}
 
+	if (carousel_) {
+		if (gameButtons.empty()) {
+			// Nothing to play here, so choosing a folder comes first.
+			Add(topBar);
+			if (pathView) {
+				Add(pathView);
+			}
+			Add(carouselScroll_);
+		} else {
+			Add(carouselScroll_);
+			AddCarouselPanels();
+			Add(topBar);
+			if (pathView) {
+				Add(pathView);
+			}
+		}
+	}
+	auto makeCarouselItem = [&](GameButton *button) {
+		if (carousel_) {
+			button->SetCarousel(true);
+			button->ReplaceLayoutParams(new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT, Gravity::G_VCENTER));
+		}
+		return button;
+	};
+	auto addGames = [&]() {
+		for (size_t i = 0; i < gameButtons.size(); i++) {
+			GameButton *b = gameList_->Add(makeCarouselItem(gameButtons[i]));
+			b->OnClick.Handle(this, &GameBrowser::GameButtonClick);
+			b->OnHoldClick.Handle(this, &GameBrowser::GameButtonHoldClick);
+			b->OnHighlight.Handle(this, &GameBrowser::GameButtonHighlight);
+
+			if (!focusPath_.empty() && b->GetPath() == focusPath_ && b->SetFocus(FocusFlags::CAUSE_RESTORE)) {
+				UI::ScrollFocusedViewIntoView();
+			}
+		}
+	};
+	if (carousel_) {
+		// The games before the folders.
+		addGames();
+	}
+
 	GameButton *upButton = nullptr;
 	if (browseFlags_ & BrowseFlags::NAVIGATE) {
 		if (path_.CanNavigateUp()) {
-			upButton = gameList_->Add(new GameButton(GameButtonType::Dir, Path(".."), lastViewMode_, new UI::LinearLayoutParams(UI::FILL_PARENT, UI::FILL_PARENT)));
+			upButton = gameList_->Add(makeCarouselItem(new GameButton(GameButtonType::Dir, Path(".."), lastViewMode_, new UI::LinearLayoutParams(UI::FILL_PARENT, UI::FILL_PARENT))));
 			upButton->OnClick.Handle(this, &GameBrowser::NavigateClick);
 		}
 
 		// Add any pinned paths before other directories.
 		auto pinnedPaths = GetPinnedPaths();
 		for (const auto &pinnedPath : pinnedPaths) {
-			GameButton *pinnedDir = gameList_->Add(new GameButton(GameButtonType::Dir, pinnedPath, lastViewMode_, new UI::LinearLayoutParams(UI::FILL_PARENT, UI::FILL_PARENT)));
+			GameButton *pinnedDir = gameList_->Add(makeCarouselItem(new GameButton(GameButtonType::Dir, pinnedPath, lastViewMode_, new UI::LinearLayoutParams(UI::FILL_PARENT, UI::FILL_PARENT))));
 			pinnedDir->OnClick.Handle(this, &GameBrowser::NavigateClick);
 			pinnedDir->SetPinned(true);
 			pinnedDir->SetAsAbsolute();
@@ -625,21 +943,26 @@ void GameBrowser::Refresh() {
 	}
 
 	for (size_t i = 0; i < dirButtons.size(); i++) {
-		gameList_->Add(dirButtons[i])->OnClick.Handle(this, &GameBrowser::NavigateClick);
+		gameList_->Add(makeCarouselItem(dirButtons[i]))->OnClick.Handle(this, &GameBrowser::NavigateClick);
 		if (!focusPath_.empty() && dirButtons[i]->GetPath() == focusPath_ && dirButtons[i]->SetFocus(FocusFlags::CAUSE_RESTORE)) {
 			UI::ScrollFocusedViewIntoView();
 		}
 	}
 
-	for (size_t i = 0; i < gameButtons.size(); i++) {
-		GameButton *b = gameList_->Add(gameButtons[i]);
-		b->OnClick.Handle(this, &GameBrowser::GameButtonClick);
-		b->OnHoldClick.Handle(this, &GameBrowser::GameButtonHoldClick);
-		b->OnHighlight.Handle(this, &GameBrowser::GameButtonHighlight);
-
-		if (!focusPath_.empty() && b->GetPath() == focusPath_ && b->SetFocus(FocusFlags::CAUSE_RESTORE)) {
-			UI::ScrollFocusedViewIntoView();
+	if (!carousel_) {
+		addGames();
+	} else if (!gameButtons.empty()) {
+		// Keep the selection if it's still there. Coming back from a game, focusPath_ is the one just played.
+		const Path wanted = !focusPath_.empty() ? focusPath_ : !selectedPath_.empty() ? selectedPath_ : g_lastSelectedGame;
+		Path select = gameButtons[0]->GetPath();
+		for (GameButton *button : gameButtons) {
+			if (button->GetPath() == wanted) {
+				select = wanted;
+			}
 		}
+		SelectGame(select, select != gameButtons[0]->GetPath());
+	} else {
+		selectedPath_.clear();
 	}
 	// A listing that's still loading has no buttons to focus yet.
 	if (!listingPending_) {
@@ -661,7 +984,8 @@ void GameBrowser::Refresh() {
 		if (!gridStyle) {
 			caption = IsCurrentPathPinned() ? mm->T("UnpinPath", "Unpin") : mm->T("PinPath", "Pin");
 		}
-		UI::Choice *pinButton = gameList_->Add(new UI::Choice(caption, new UI::LinearLayoutParams(UI::FILL_PARENT, UI::FILL_PARENT)));
+		UI::ViewGroup *pinParent = carousel_ ? topBar : gameList_;
+		UI::Choice *pinButton = pinParent->Add(new UI::Choice(caption, new UI::LinearLayoutParams(carousel_ ? UI::Size(64.0f) : UI::Size(UI::FILL_PARENT), carousel_ ? UI::Size(64.0f) : UI::Size(UI::FILL_PARENT))));
 		pinButton->OnClick.Handle(this, &GameBrowser::PinToggleClick);
 		pinButton->SetIconLeft(ImageID(IsCurrentPathPinned() ? "I_UNPIN" : "I_PIN"));
 		pinButton->SetRoundCorners();
@@ -735,6 +1059,14 @@ void GameBrowser::GameButtonClick(UI::EventParams &e) {
 	if (!button) {
 		return;
 	}
+	if (carousel_) {
+		g_lastSelectedGame = button->GetPath();
+	}
+	if (carousel_ && button->GetPath() != selectedPath_) {
+		// The first tap selects, the second one (or the play button) starts the game.
+		SelectGame(button->GetPath(), true);
+		return;
+	}
 	UI::EventParams e2{};
 	e2.s = button->GetPath().ToString();
 	OnChoice.Trigger(e2);
@@ -751,6 +1083,11 @@ void GameBrowser::GameButtonHoldClick(UI::EventParams &e) {
 }
 
 void GameBrowser::GameButtonHighlight(UI::EventParams &e) {
+	const UI::FocusFlags flags = (UI::FocusFlags)e.a;
+	if (carousel_ && (flags & UI::FocusFlags::GOT_FOCUS) && (flags & (UI::FocusFlags::CAUSE_FOCUS_MOVE | UI::FocusFlags::CAUSE_RESTORE))) {
+		// Not when it's a click that focused it, or that would start the game right away.
+		SelectGame(Path(e.s), true);
+	}
 	OnHighlight.Trigger(e);
 }
 

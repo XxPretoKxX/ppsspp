@@ -506,13 +506,12 @@ void LogoScreen::DrawForeground(UIContext &dc) {
 
 	// Manually formatting UTF-8 is fun.  \xXX doesn't work everywhere.
 	snprintf(temp, sizeof(temp), "%s Henrik Rydg%c%crd", cr->T_cstr("created", "Created by"), 0xC3, 0xA5);
-	if (System_GetPropertyBool(SYSPROP_APP_GOLD)) {
-		UI::DrawIconShine(dc, Bounds::FromCenter(bounds.centerX() - 125, startY, 60.0f), 0.7f, true);
-		dc.Draw()->DrawImage(ImageID("I_ICON_GOLD"), bounds.centerX() - 125, startY, 1.2f, 0xFFFFFFFF, ALIGN_CENTER);
-	} else {
-		dc.Draw()->DrawImage(ImageID("I_ICON"), bounds.centerX() - 125, startY, 1.2f, 0xFFFFFFFF, ALIGN_CENTER);
-	}
-	dc.Draw()->DrawImage(ImageID("I_LOGO"), bounds.centerX() + 45, startY, 1.5f, 0xFFFFFFFF, ALIGN_CENTER);
+	// AstroPlay: our own name, and where it comes from.
+	auto mm = GetI18NCategory(I18NCat::MAINMENU);
+	dc.SetFontScale(2.0f, 2.0f);
+	dc.DrawText(dc.GetTheme().uiFontBig, "AstroPlay", bounds.centerX(), startY - 10, textColor, ALIGN_CENTER);
+	dc.SetFontScale(1.0f, 1.0f);
+	dc.DrawText(dc.GetTheme().uiFontSmall, mm->T("Based on PPSSPP"), bounds.centerX(), startY + 35, textColor, ALIGN_CENTER);
 	//dc.Draw()->DrawTextShadow(UBUNTU48, "PPSSPP", bounds.w / 2, bounds.h / 2 - 30, textColor, ALIGN_CENTER);
 	dc.SetFontScale(1.0f, 1.0f);
 	dc.DrawText(dc.GetTheme().uiFont, temp, bounds.centerX(), startY + 70, textColor, ALIGN_CENTER);

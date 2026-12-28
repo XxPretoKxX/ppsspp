@@ -592,7 +592,8 @@ void Choice::Draw(UIContext &dc) {
 			dc.DrawTextRectSqueeze(dc.GetTheme().uiFont, text_, textBounds, style.fgColor, ALIGN_CENTER | FLAG_WRAP_TEXT | drawTextFlags_);
 		} else {
 			if (rightIconImage_.isValid()) {
-				uint32_t col = rightIconKeepColor_ ? 0xffffffff : style.fgColor; // Don't apply theme to gold icon
+				// The arrow is plain white in the atlas, so it needs the theme's color to show on light themes.
+				uint32_t col = rightIconKeepColor_ && !(rightIconImage_ == ImageID("I_CHEVRON_RIGHT")) ? 0xffffffff : style.fgColor; // Don't apply theme to gold icon
 
 				float iconX = bounds.x2() - paddingRight + ITEM_HEIGHT * 0.5f;
 

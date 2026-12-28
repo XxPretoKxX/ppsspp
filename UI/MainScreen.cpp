@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <sstream>
 
 #include "ppsspp_config.h"
@@ -48,6 +49,7 @@
 #include "UI/RemoteISOScreen.h"
 #include "UI/DisplayLayoutScreen.h"
 #include "UI/SavedataScreen.h"
+#include "Common/Data/Color/RGBAUtil.h"
 #include "UI/InstallUpdateScreen.h"
 #include "UI/InstallZipScreen.h"
 #include "UI/InstallPkgScreen.h"
@@ -278,6 +280,7 @@ void MainScreen::CreateRecentTab() {
 		Path("!RECENT"), BrowseFlags::NONE, portrait, &g_Config.iGameBrowserView1, screenManager(), "", "",
 		new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT));
 	tabRecentGames->SetSearchBar(search);
+	tabRecentGames->SetCarousel(!portrait);
 
 	scrollView->Add(tabRecentGames);
 	gameBrowsers_.push_back(tabRecentGames);
@@ -306,6 +309,7 @@ GameBrowser *MainScreen::CreateBrowserTab(const Path &path, std::string_view tit
 		new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT));
 
 	gameBrowser->SetSearchBar(search);
+	gameBrowser->SetCarousel(!portrait);
 
 	scrollView->Add(gameBrowser);
 	gameBrowsers_.push_back(gameBrowser);
@@ -322,147 +326,69 @@ GameBrowser *MainScreen::CreateBrowserTab(const Path &path, std::string_view tit
 	return gameBrowser;
 }
 
-class LogoView : public UI::AnchorLayout {
+// AstroPlay: the app's name, crediting the emulator that it's made from.
+class LogoView : public UI::InertView {
 public:
-	LogoView(bool portrait, UI::LayoutParams *layoutParams) : UI::AnchorLayout(layoutParams), portrait_(portrait) {}
+	LogoView(UI::LayoutParams *layoutParams) : UI::InertView(layoutParams) {}
 	void Draw(UIContext &dc) override {
-		using namespace UI;
-		UI::AnchorLayout::Draw(dc);
-
-		const AtlasImage *iconImg = dc.Draw()->GetAtlas()->getImage(GetIconID());
-		const AtlasImage *logoImg = dc.Draw()->GetAtlas()->getImage(ImageID("I_LOGO"));
-		if (!iconImg) {
-			return;
-		}
-
-		dc.Draw()->DrawImage(GetIconID(), bounds_.x, bounds_.y, 1.0f);
-
-		if (!logoImg || bounds_.w < iconImg->w + logoImg->w + 36) {
-			return;
-		}
-
-		dc.Draw()->DrawImage(ImageID("I_LOGO"), bounds_.x + iconImg->w + 8, bounds_.y + 4, 1.0f);
-
-		std::string versionString = g_Config.sVersionOverride.empty() ? PPSSPP_GIT_VERSION : g_Config.sVersionOverride;
-		// Strip the 'v' from the displayed version, and shorten the commit hash.
-		if (versionString.size() > 2) {
-			if (versionString[0] == 'v' && isdigit(versionString[1])) {
-				versionString = versionString.substr(1);
-			}
-			if (CountChar(versionString, '-') == 2) {
-				// Shorten the commit hash.
-				size_t cutPos = versionString.find_last_of('-') + 8;
-				versionString = versionString.substr(0, std::min(cutPos, versionString.size()));
-			}
-		}
-		dc.Flush();
-
-		const bool tiny = versionString.size() > 10;
-
-		const FontStyle *style = GetTextStyle(dc, tiny ? TextSize::Tiny : TextSize::Small);
-		dc.DrawText(*style, versionString,
-			bounds_.x + iconImg->w + 8,
-			bounds_.y + logoImg->h + (tiny ? 8 : 6),
-			dc.GetTheme().infoStyle.fgColor);
+		const uint32_t color = dc.GetTheme().infoStyle.fgColor;
+		dc.DrawText(dc.GetTheme().uiFontBig, "AstroPlay", bounds_.x + 4.0f, bounds_.y + 4.0f, color, ALIGN_TOPLEFT);
+		auto mm = GetI18NCategory(I18NCat::MAINMENU);
+		dc.DrawText(dc.GetTheme().uiFontTiny, mm->T("Based on PPSSPP"), bounds_.x + 4.0f, bounds_.y + 38.0f, colorAlpha(color, 0.7f), ALIGN_TOPLEFT);
 	}
-
 	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override {
-		const AtlasImage *iconImg = dc.Draw()->GetAtlas()->getImage(GetIconID());
-		w = iconImg ? iconImg->w : 0.0f;
-		h = iconImg ? iconImg->h : 0.0f;
+		w = 150.0f;
+		h = 58.0f;
 	}
+	std::string DescribeText() const override { return "AstroPlay"; }
+};
 
-	bool Touch(const TouchInput &touch) override {
-		bool retval = UI::AnchorLayout::Touch(touch);
-		if (!portrait_ && (touch.flags & TouchInputFlags::DOWN) && bounds_.Contains(touch.x, touch.y) && touch.y >= bounds_.y2() - 20) {
-			auto di = GetI18NCategory(I18NCat::DIALOG);
-			System_CopyStringToClipboard(PPSSPP_GIT_VERSION);
-			g_OSD.Show(OSDType::MESSAGE_INFO, ApplySafeSubstitutions(di->T("Copied to clipboard: %1"), PPSSPP_GIT_VERSION), 0.0f, "copyToClip");
-			return true;
-		}
-		return retval;
+class ClockView : public UI::InertView {
+public:
+	ClockView(UI::LayoutParams *layoutParams) : UI::InertView(layoutParams) {}
+	void Draw(UIContext &dc) override {
+		const time_t now = time(nullptr);
+		char text[16];
+		strftime(text, sizeof(text), "%H:%M", localtime(&now));
+		dc.DrawText(dc.GetTheme().uiFont, text, bounds_.centerX(), bounds_.centerY(), dc.GetTheme().infoStyle.fgColor, ALIGN_CENTER);
 	}
-
-private:
-	ImageID GetIconID() const {
-		return System_GetPropertyBool(SYSPROP_APP_GOLD) ? ImageID("I_ICON_GOLD") : ImageID("I_ICON");
+	void GetContentDimensions(const UIContext &dc, float &w, float &h) const override {
+		w = 76.0f;
+		h = UI::ITEM_HEIGHT;
 	}
-
-	const bool portrait_;
+	std::string DescribeText() const override { return ""; }
 };
 
 void MainScreen::CreateMainButtons(UI::LinearLayout *parent, bool portrait) {
 	using namespace UI;
 	auto mm = GetI18NCategory(I18NCat::MAINMENU);
-	auto di = GetI18NCategory(I18NCat::DIALOG);
-	const bool showGold = System_GetPropertyInt(SYSPROP_DEVICE_TYPE) != DEVICE_TYPE_VR;
-	// Previously we hid the gold button when you already had gold, by setting showGold to this:
-	// !System_GetPropertyBool(SYSPROP_APP_GOLD) && (System_GetPropertyInt(SYSPROP_DEVICE_TYPE) != DEVICE_TYPE_VR);
 
 	if (portrait) {
-		// Icon buttons only, and no exit button - there's no space.
 		parent->Add(new Spacer(1.0f, new LinearLayoutParams(1.0f)));
-		if (System_GetPropertyBool(SYSPROP_HAS_FILE_BROWSER)) {
-			parent->Add(new Choice(ImageID("I_FOLDER_OPEN"), new LinearLayoutParams()))->OnClick.Handle(this, &MainScreen::OnLoadFile);
-		}
-		parent->Add(new Choice(ImageID("I_GEAR"), new LinearLayoutParams()))->OnClick.Handle(this, &MainScreen::OnGameSettings);
-		parent->Add(new Choice(ImageID("I_INFO"), new LinearLayoutParams()))->OnClick.Handle(this, &MainScreen::OnCredits);
-		if (showGold) {
-			Choice *gold = parent->Add(new Choice(ImageID("I_ICON_GOLD"), new LinearLayoutParams()));
-			gold->OnClick.Add([this](UI::EventParams &) {
-				LaunchBuyGold(this->screenManager());
-			});
-			gold->SetIconRight(ImageID("I_ICON_GOLD"), 0.5f);
-			gold->SetImageScale(0.6f);  // for the left icon.
-			gold->SetShine(true);
-		}
-		parent->SetRoundCorners();
-		return;
-	} else {
-		ChoiceGroupList *buttons = parent->Add(new ChoiceGroupList());
-		buttons->SetPadding(Margins(0));
-		buttons->SetSpacing(12.0f);
-
-		ChoiceGroup *mainButtons = buttons->Add(new ChoiceGroup());
-
-		if (System_GetPropertyBool(SYSPROP_HAS_FILE_BROWSER)) {
-			mainButtons->Add(new Choice(mm->T("Load", "Load...")))->OnClick.Handle(this, &MainScreen::OnLoadFile);
-		}
-		mainButtons->Add(new Choice(mm->T("Game Settings", "Settings")))->OnClick.Handle(this, &MainScreen::OnGameSettings);
-		mainButtons->Add(new Choice(mm->T("About PPSSPP")))->OnClick.Handle(this, &MainScreen::OnCredits);
-		mainButtons->Add(new Choice(mm->T("www.ppsspp.org")))->OnClick.Handle(this, &MainScreen::OnPPSSPPOrg);
-
-		if (showGold) {
-			Choice *gold = mainButtons->Add(new Choice(System_GetPropertyBool(SYSPROP_APP_GOLD) ? std::string_view("PPSSPP Gold") : mm->T("Buy PPSSPP Gold")));
-			gold->OnClick.Add([this](UI::EventParams &) {
-				LaunchBuyGold(this->screenManager());
-			});
-			gold->SetIconRight(ImageID("I_ICON_GOLD"), 0.5f);
-			gold->SetImageScale(0.6f);
-			gold->SetShine(true);
-		}
-
-		// Exit button.
-
-		// Officially, iOS apps should not have exit buttons. Remove it to maximize app store review chances.
-		// (The exit button previously created problems on Android, but now we allow it in landscape mode.)
-#if !PPSSPP_PLATFORM(IOS_APP_STORE)
-		Choice *exitButton = buttons->Add(new Choice(di->T("Exit")));
-		exitButton->OnClick.Add([](UI::EventParams &e) {
-			// Let's make sure the config was saved, since it may not have been.
-			if (!g_Config.Save("MainScreen::OnExit")) {
-				System_Toast("Failed to save settings!\nCheck permissions, or try to restart the device.");
-			}
-			UpdateUIState(UISTATE_EXIT);
-			// Request the framework to exit cleanly.
-			System_ExitApp();
-		});
-		exitButton->SetRoundCorners(RoundCorners::All);
-		if (g_Config.bHideExitButton) {
-			exitButton->SetVisibility(V_GONE);
-		}
-#endif
 	}
+	parent->Add(new Choice(mm->T("Saves"), new LinearLayoutParams()))->OnClick.Add([this](UI::EventParams &) {
+		screenManager()->push(new SavedataScreen(Path()));
+	});
+	if (System_GetPropertyBool(SYSPROP_HAS_TEXT_INPUT_DIALOG)) {
+		parent->Add(new Choice(ImageID("I_SEARCH"), new LinearLayoutParams()))->OnClick.Add([this](UI::EventParams &) {
+			AskSearchTerm();
+		});
+	}
+	if (System_GetPropertyBool(SYSPROP_HAS_FILE_BROWSER)) {
+		parent->Add(new Choice(ImageID("I_FOLDER_OPEN"), new LinearLayoutParams()))->OnClick.Handle(this, &MainScreen::OnLoadFile);
+	}
+	parent->Add(new Choice(ImageID("I_GEAR"), new LinearLayoutParams()))->OnClick.Handle(this, &MainScreen::OnGameSettings);
+	// The credits. These have to stay reachable: this is a modified PPSSPP, under the GPL.
+	parent->Add(new Choice(ImageID("I_INFO"), new LinearLayoutParams()))->OnClick.Handle(this, &MainScreen::OnCredits);
+	parent->SetRoundCorners();
+}
+
+void MainScreen::AskSearchTerm() {
+	auto se = GetI18NCategory(I18NCat::SEARCH);
+	System_InputBoxGetString(GetRequesterToken(), se->T("Search term"), searchFilter_, false, [this](std::string_view value, int) {
+		searchFilter_ = StripSpaces(value);
+		searchChanged_ = true;
+	});
 }
 
 void MainScreen::CreateViews() {
@@ -573,7 +499,7 @@ void MainScreen::CreateViews() {
 	if (vertical) {
 		LinearLayout *header = new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(0, 24, 0, 24)));
 		header->SetSpacing(4.0f);
-		header->Add(new LogoView(true, new LinearLayoutParams(1.0f)));
+		header->Add(new LogoView(new LinearLayoutParams(1.0f)));
 
 		LinearLayout *buttonGroup = new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT, 1.0f, UI::Gravity::G_VCENTER));
 
@@ -592,42 +518,31 @@ void MainScreen::CreateViews() {
 
 		// no space for a fullscreen button!
 	} else {
-		const Margins actionMenuMargins(0, 12, 12, 0);
-		ViewGroup *rightColumn = new ScrollView(ORIENT_VERTICAL, new LinearLayoutParams(320, FILL_PARENT, actionMenuMargins));
-		LinearLayout *rightColumnItems = new LinearLayout(ORIENT_VERTICAL, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT));
-		rightColumnItems->SetSpacing(0.0f);
-		ViewGroup *logo = new LogoView(false, new LinearLayoutParams(FILL_PARENT, 80.0f));
-
-		if (System_GetPropertyInt(SYSPROP_DEVICE_TYPE) == DEVICE_TYPE_DESKTOP) {
-			auto gr = GetI18NCategory(I18NCat::GRAPHICS);
-			Button *fullscreenButton = logo->Add(new Button("", ImageID(), new AnchorLayoutParams(52, 52, NONE, 0, 0, NONE, Centering::None)));
-			fullscreenButton->SetIgnoreText(true);
-			fullscreenButton->OnClick.Add([](UI::EventParams &e) {
-				g_Config.bFullScreen = !g_Config.bFullScreen;
-				System_ApplyFullscreenState();
-			});
-			fullscreenButton->SetImageIDFunc([]() {
-				return g_Config.bFullScreen ? ImageID("I_RESTORE") : ImageID("I_FULLSCREEN");
-			});
-			fullscreenButton->SetRoundCorners();
+		// Everything in one row at the top: the tabs, then the buttons and the clock.
+		LinearLayout *topRow = tabHolder_->TopRow();
+		if (tabHolder_->GetVisibility() == V_GONE) {
+			// No storage permission yet, so no tabs. Still allow getting to the settings.
+			topRow = root_->Add(new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(FILL_PARENT, WRAP_CONTENT, Margins(12, 12, 0, 0))));
+			topRow->Add(new LogoView(new LinearLayoutParams(1.0f)));
 		}
-		rightColumnItems->Add(logo);
-
-		LinearLayout *rightColumnChoices = rightColumnItems;
-		CreateMainButtons(rightColumnChoices, vertical);
-
-		rightColumn->Add(rightColumnItems);
-
-		LinearLayout *columns = new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(1.0f));
-		columns->Add(leftColumn);
-		columns->Add(rightColumn);
-		root_->Add(columns);
+		topRow->SetSpacing(8.0f);
+		LinearLayout *buttonGroup = topRow->Add(new LinearLayout(ORIENT_HORIZONTAL, new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT)));
+		buttonGroup->SetSpacing(4.0f);
+		CreateMainButtons(buttonGroup, vertical);
+		topRow->Add(new ClockView(new LinearLayoutParams(WRAP_CONTENT, WRAP_CONTENT, Margins(0, 0, 8, 0))));
+		leftColumn->ReplaceLayoutParams(new LinearLayoutParams(FILL_PARENT, FILL_PARENT, 1.0f, Margins(12, 0, 0, 0)));
+		root_->Add(leftColumn);
 	}
 
 	if (focusButton) {
 		root_->SetDefaultFocusView(focusButton);
 	} else if (tabHolder_->GetVisibility() != V_GONE) {
-		root_->SetDefaultFocusView(tabHolder_);
+		const int tab = tabHolder_->GetCurrentTab();
+		if (!vertical && tab >= 0 && tab < (int)gameBrowsers_.size()) {
+			root_->SetDefaultFocusView(gameBrowsers_[tab]);
+		} else {
+			root_->SetDefaultFocusView(tabHolder_);
+		}
 	}
 
 	root_->SetTag("mainroot");
@@ -689,11 +604,7 @@ void MainScreen::CreateViews() {
 bool MainScreen::key(const KeyInput &key) {
 	if (key.flags & KeyInputFlags::DOWN) {
 		if (key.keyCode == NKCODE_F && (key.flags & KEY_MOD_SHORTCUT) && System_GetPropertyBool(SYSPROP_HAS_TEXT_INPUT_DIALOG)) {
-			auto se = GetI18NCategory(I18NCat::SEARCH);
-			System_InputBoxGetString(GetRequesterToken(), se->T("Search term"), searchFilter_, false, [this](std::string_view value, int) {
-				searchFilter_ = StripSpaces(value);
-				searchChanged_ = true;
-			});
+			AskSearchTerm();
 		}
 	}
 
@@ -823,6 +734,11 @@ void MainScreen::OnLoadFile(UI::EventParams &e) {
 
 void MainScreen::DrawBackground(UIContext &dc) {
 	if (highlightedBackgrounds_.empty()) {
+		return;
+	}
+
+	// AstroPlay: keep the dots and lines visible instead of covering them with the selected game's art.
+	if (g_Config.iBackgroundAnimation == (int)BackgroundAnimation::NETWORK) {
 		return;
 	}
 

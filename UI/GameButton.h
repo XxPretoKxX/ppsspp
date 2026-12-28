@@ -40,6 +40,10 @@ static constexpr float LIST_PAD = 9.0f;
 static constexpr float LIST_LEFT_PAD = 9.0f;
 static constexpr float LIST_INFO_SIZE = 64.0f;
 
+// The covers in the home screen's row, relative to the grid's size.
+static constexpr float CAROUSEL_SCALE = 1.15f;
+static constexpr float CAROUSEL_SELECTED_SCALE = 1.9f;
+
 enum class GameButtonType {
 	Game,
 	Other,
@@ -146,6 +150,7 @@ public:
 	}
 
 	void Update() override {
+		selectAnim_ += ((selected_ ? 1.0f : 0.0f) - selectAnim_) * 0.2f;
 		if (holdStart_ != 0.0 && holdFromTouch_ && !hovering_) {
 			// A pointer that has left the button for a moment cancels the hold, and it never fires outside.
 			if (holdOutsideSince_ != 0.0 && time_now_d() - holdOutsideSince_ > 0.25) {
@@ -204,6 +209,10 @@ public:
 
 	void SetAsAbsolute() { absolute_ = true; }
 	bool NavigateAsAbsolute() const { return absolute_; }
+
+	// AstroPlay: in the home screen's row of covers, the selected one is bigger.
+	void SetCarousel(bool carousel) { carousel_ = carousel; }
+	void SetSelected(bool selected) { selected_ = selected; }
 
 	const Path &GetPath() const { return gamePath_; }
 
@@ -280,6 +289,9 @@ private:
 	// Previously in DirButton
 	bool pinned_ = false;
 	bool absolute_ = false;
+	bool carousel_ = false;
+	bool selected_ = false;
+	float selectAnim_ = 0.0f;  // 0 to 1, how much of the growth has happened.
 
 	GameButtonType type_;
 };

@@ -62,6 +62,8 @@ public:
 	void Save(Section *section);
 
 	bool GetPlayedTimeString(std::string_view, std::string *str) const;
+	// AstroPlay: 0 if never played.
+	int GetPlayedSeconds(std::string_view gameId) const;
 
 private:
 	std::map<std::string, PlayTime, std::less<>> tracker_;

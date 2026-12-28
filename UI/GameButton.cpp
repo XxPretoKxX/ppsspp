@@ -109,6 +109,11 @@ void GameButton::GetContentDimensions(const UIContext &dc, float &w, float &h) c
 	case GameBrowserViewMode::GRID:
 		w = 144 * g_Config.fGameGridScale;
 		h = 80 * g_Config.fGameGridScale;
+		if (carousel_) {
+			const float grow = CAROUSEL_SCALE + (CAROUSEL_SELECTED_SCALE - CAROUSEL_SCALE) * selectAnim_;
+			w *= grow;
+			h *= grow;
+		}
 		break;
 	case GameBrowserViewMode::LIST:
 		w = 500;
@@ -267,7 +272,8 @@ void GameButton::Draw(UIContext &dc) {
 			dc.RebindTexture();
 			float pulse = sin(time_now_d() * 7.0) * 0.25 + 0.8;
 
-			dc.DrawRectDropShadow(iconBounds, 10.0f, pulse, style.fgColor);
+			// In the row of covers, the theme's focus color shows on a white background too.
+			dc.DrawRectDropShadow(iconBounds, 10.0f, pulse, carousel_ ? style.background.color : style.fgColor);
 			dc.Draw()->Flush();
 		} else {
 			dc.Draw()->Flush();

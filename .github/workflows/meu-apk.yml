@@ -1,6 +1,9 @@
 name: Meu APK
 on:
   workflow_dispatch:
+  push:
+    branches:
+    - astroplay
 jobs:
   android:
     runs-on: ubuntu-latest

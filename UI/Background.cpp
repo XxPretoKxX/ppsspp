@@ -361,6 +361,95 @@ private:
 	}
 };
 
+// AstroPlay: a slowly drifting network of dots, with lines between the ones that are close.
+class NetworkAnimation : public Animation {
+public:
+	void Draw(UIContext &dc, double t, float alpha, Lin::Vec3 focus) override {
+		const Bounds bounds = dc.GetBounds();
+		if (bounds.w <= 0.0f || bounds.h <= 0.0f)
+			return;
+		if (lastW_ != bounds.w || lastH_ != bounds.h) {
+			Regenerate(bounds.w, bounds.h);
+		}
+
+		pos_.resize(dots_.size());
+		for (size_t i = 0; i < dots_.size(); i++) {
+			const Dot &d = dots_[i];
+			pos_[i].x = bounds.x + d.x + DRIFT * (float)sin(t * d.speedX + d.phaseX);
+			pos_[i].y = bounds.y + d.y + DRIFT * (float)sin(t * d.speedY + d.phaseY);
+		}
+
+		dc.Flush();
+		dc.BeginNoTex();
+
+		// At most MAX_DOTS * (MAX_DOTS - 1) / 2 lines of 6 vertices, which fits in the UI vertex buffer.
+		const ImageID white = dc.GetTheme().whiteImage;
+		for (size_t i = 0; i < pos_.size(); i++) {
+			for (size_t j = i + 1; j < pos_.size(); j++) {
+				const float dx = pos_[i].x - pos_[j].x;
+				const float dy = pos_[i].y - pos_[j].y;
+				const float dist = sqrtf(dx * dx + dy * dy);
+				if (dist >= linkDist_)
+					continue;
+				const float strength = 1.0f - dist / linkDist_;
+				dc.Draw()->Line(white, pos_[i].x, pos_[i].y, pos_[j].x, pos_[j].y, 0.6f, colorAlpha(COLOR_GRAY, alpha * 0.6f * strength));
+			}
+		}
+		for (size_t i = 0; i < pos_.size(); i++) {
+			dc.Draw()->FillCircle(pos_[i].x, pos_[i].y, dots_[i].radius, 12, colorAlpha(COLOR_GRAY, alpha * 0.6f));
+		}
+
+		dc.Flush();
+		dc.Begin();
+	}
+
+private:
+	struct Dot {
+		float x, y, radius;
+		float speedX, speedY, phaseX, phaseY;
+	};
+
+	static constexpr uint32_t COLOR_GRAY = 0xFFA89C94;  // ABGR
+	static constexpr float DRIFT = 26.0f;
+	static constexpr int MAX_DOTS = 100;
+
+	std::vector<Dot> dots_;
+	std::vector<Point2D> pos_;
+	float linkDist_ = 0.0f;
+	float lastW_ = 0.0f;
+	float lastH_ = 0.0f;
+
+	void Regenerate(float w, float h) {
+		// One dot per grid cell, randomly placed in it, so the screen is evenly covered.
+		const float cell = std::max(95.0f, sqrtf(w * h / (MAX_DOTS * 0.7f)));
+		const int cols = std::max(1, (int)ceilf(w / cell));
+		const int rows = std::max(1, (int)ceilf(h / cell));
+		linkDist_ = cell * 1.5f;
+
+		GMRng rng;
+		rng.Init((int)(time_now_d() * 1000.0));
+		dots_.clear();
+		for (int i = 0; i < cols * rows && i < MAX_DOTS; i++) {
+			Dot d;
+			d.x = ((i % cols) + rng.F()) * w / cols;
+			d.y = ((i / cols) + rng.F()) * h / rows;
+			d.radius = 1.6f + rng.F() * 1.6f;
+			d.speedX = 0.12f + rng.F() * 0.2f;
+			d.speedY = 0.12f + rng.F() * 0.2f;
+			d.phaseX = rng.F() * 6.2831f;
+			d.phaseY = rng.F() * 6.2831f;
+			dots_.push_back(d);
+		}
+		lastW_ = w;
+		lastH_ = h;
+	}
+};
+
+static bool IsLightTheme(const UIContext &dc) {
+	const uint32_t c = dc.GetTheme().backgroundColor;
+	return (c & 0xFF) + ((c >> 8) & 0xFF) + ((c >> 16) & 0xFF) > 3 * 160;
+}
+
 // TODO: Add more styles. Remember to add to the enum in ConfigValues.h and the selector in GameSettings too.
 
 static BackgroundAnimation g_CurBackgroundAnimation = BackgroundAnimation::OFF;
@@ -413,6 +502,9 @@ void DrawBackground(UIContext &dc, float alpha, Lin::Vec3 focus) {
 		case BackgroundAnimation::FLOATING_SYMBOLS_COLORED:
 			g_Animation.reset(new FloatingSymbolsAnimation(true));
 			break;
+		case BackgroundAnimation::NETWORK:
+			g_Animation.reset(new NetworkAnimation());
+			break;
 		default:
 			g_Animation.reset(nullptr);
 		}
@@ -428,6 +520,11 @@ void DrawBackground(UIContext &dc, float alpha, Lin::Vec3 focus) {
 
 		dc.Flush();
 		dc.RebindTexture();
+	} else if (IsLightTheme(dc)) {
+		// I_BG is a gray gradient, which would make a white background look gray. Use the flat color.
+		dc.Begin();
+		dc.FillRect(UI::Drawable(bgColor & dc.GetTheme().backgroundColor), dc.GetBounds());
+		dc.Flush();
 	} else {
 		// I_BG original color: 0xFF754D24
 		ImageID img = ImageID("I_BG");
@@ -452,6 +549,10 @@ void DrawBackground(UIContext &dc, float alpha, Lin::Vec3 focus) {
 }
 
 uint32_t GetBackgroundColorWithAlpha(const UIContext &dc) {
+	if (IsLightTheme(dc)) {
+		// Dark text needs a light veil over the game, not a dark one.
+		return colorAlpha(dc.GetTheme().backgroundColor, 0.8f);
+	}
 	return colorAlpha(colorBlend(dc.GetTheme().backgroundColor, 0, 0.5f), 0.72f);  // 0.72 = 183 = B7
 }
 
@@ -507,6 +608,12 @@ void DrawBackgroundTexture(UIContext &dc, Draw::Texture *texture, Lin::Vec3 focu
 	dc.Draw()->DrawTexRect(finalImageBounds, 0, 0, 1, 1, color);
 	dc.Flush();
 	dc.RebindTexture();
+
+	if (IsLightTheme(dc)) {
+		// Dark text would be unreadable straight on the game's art.
+		dc.FillRect(UI::Drawable(colorAlpha(dc.GetTheme().backgroundColor, std::clamp(alpha, 0.0f, 1.0f) * 0.8f)), screenBounds);
+		dc.Flush();
+	}
 }
 
 void DrawGameBackground(UIContext &dc, const Path &gamePath, Lin::Vec3 focus, float alpha) {
